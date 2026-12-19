@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'echo "Linux packaging failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 umask 022
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -76,6 +77,17 @@ EOF
 export DEB_RULES_REQUIRES_ROOT=no
 dh_installsystemd --no-enable --no-start rustdesk.service
 dh_installdeb
+# Before debhelper 13.25, --no-start could also suppress the removal hook (Debian #1079181).
+if [[ ! -e "$root/DEBIAN/prerm" ]]; then
+    cat > "$root/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop rustdesk.service >/dev/null
+fi
+EOF
+    chmod 755 "$root/DEBIAN/prerm"
+fi
 test -x "$root/DEBIAN/prerm"
 dh_shlibdeps -l"$root/usr/lib/rustdesk-lan/lib"
 dh_gencontrol

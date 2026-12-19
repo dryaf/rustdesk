@@ -2,7 +2,7 @@ name: RustDesk LAN 1.5.5 prerelease
 
 on:
   push:
-    tags: [v1.5.5-lan.2]
+    tags: [v1.5.5-lan.3]
 
 permissions:
   contents: read
@@ -22,6 +22,7 @@ jobs:
 
   publish:
     needs: [linux, macos]
+    if: ${{ !cancelled() && (needs.linux.result == 'success' || needs.macos.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -30,13 +31,23 @@ jobs:
         with:
           pattern: 'rustdesk-lan-{linux,macos}-*'
           merge-multiple: true
-      - name: Verify Linux and macOS packages and publish the prerelease
+      - name: Verify successful builds and publish the prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+          MACOS_RESULT: ${{ needs.macos.result }}
         run: |
+          packages=()
+          if [[ "$LINUX_RESULT" == success ]]; then
+            packages+=(rustdesk-lan_1.5.5-1_amd64.deb rustdesk-lan-1.5.5-linux-x86_64.tar.gz)
+          fi
+          if [[ "$MACOS_RESULT" == success ]]; then
+            packages+=(rustdesk-lan-1.5.5-macos-{arm64,x86_64}.{pkg,zip})
+          fi
+          test "${#packages[@]}" -gt 0
           files=()
-          for file in rustdesk-lan_1.5.5-1_amd64.deb rustdesk-lan-1.5.5-linux-x86_64.tar.gz rustdesk-lan-1.5.5-macos-{arm64,x86_64}.{pkg,zip}; do
+          for file in "${packages[@]}"; do
             test -s "$file"
             test "$(tr -d '\r' < "$file.sha256")" = "$(sha256sum "$file")"
             files+=("$file" "$file.sha256")
@@ -51,17 +62,18 @@ jobs:
 
           If the host requires an open window, the service alone cannot accept a connection. Open RustDesk on the host or review **Only allow connection if RustDesk window is open** before configuring unattended access.
 
-          Download the installer or archive and its matching SHA-256 file.
+          Only successful builds are attached. Download the installer or archive and its matching SHA-256 file.
 
           - **Linux x86_64** — Built on Ubuntu 24.04. Use the DEB for a fresh install. For an existing manual installation, extract the tar archive and run `./install-lan.sh`.
           - **macOS** — Choose arm64 for Apple Silicon or x86_64 for Intel. Open the unsigned PKG or extract the ZIP and copy RustDesk.app to Applications. The app is signed ad hoc and lacks Apple notarization.
           - **Windows x86_64** — The unsigned ZIP is added separately when the Windows build passes. Extract the entire folder and run `rustdesk.exe`.
 
-          A live Mac-to-Linux session has yet to be verified. See the [LAN guide and known limits](https://github.com/dryaf/rustdesk/blob/v1.5.5-lan.2/docs/LAN_ONLY.md).
+          A live Mac-to-Linux session has yet to be verified. See the [LAN guide and known limits](https://github.com/dryaf/rustdesk/blob/v1.5.5-lan.3/docs/LAN_ONLY.md).
           EOF
 
   upload-windows:
     needs: [publish, windows]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
