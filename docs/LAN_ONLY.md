@@ -72,6 +72,22 @@ distribution's libyuv package omits it. Keep the complete output directory
 `rustdesk` executable. This is a desktop bundle, not a `.deb` or AppImage. The
 Linux host needs the corresponding runtime libraries on the destination system.
 
+### Debian and Ubuntu installers
+
+After a native release build, install `debhelper` and run
+`bash .github/scripts/package-lan-linux.sh`. The script writes a Debian package,
+a tar archive and SHA-256 files to `build/releases/linux/`. The **LAN Linux
+installers** workflow builds the x86_64 versions on Ubuntu 24.04 and uploads the
+`rustdesk-lan-linux-x86_64` artifact. Check each download with
+`sha256sum -c <filename>.sha256` in the same directory as the file.
+
+- For a fresh install, run `sudo apt install ./<filename>.deb`. Open **RustDesk
+  LAN** and choose **Run service** if this machine will host connections.
+  Remove the package with `sudo apt remove rustdesk-lan`.
+- If you previously used `install-lan.sh`, close the app, extract the tar archive
+  and run `./install-lan.sh` from the extracted directory. The Debian package
+  refuses to mix its systemd unit and launcher with a manual installation.
+
 ### macOS prerequisites
 
 The macOS entry point automates native dependency setup using Homebrew. Install
@@ -151,8 +167,16 @@ Each job runs the Rust LAN regression tests and Flutter network-policy tests.
 signature, then creates a ZIP with the full app, installer, license, and source
 metadata. It extracts the ZIP, verifies the signature again, and checks executable
 startup with `--version`. The included installer is also checked using a staging
-directory. ZIPs and SHA-256 checksums are uploaded as Actions
+directory. The same staging directory supplies a native `.pkg` installer. The
+packaging script expands the package and verifies the app signature and CPU
+architecture. ZIPs, PKGs and their SHA-256 checksums are uploaded as Actions
 artifacts named `rustdesk-lan-macos-arm64` and `rustdesk-lan-macos-x86_64`.
+To package a local macOS release build, run
+`bash .github/scripts/package-lan-macos.sh` and look in `build/releases/macos/`.
+Check the download with `shasum -a 256 -c <filename>.pkg.sha256`. Close RustDesk,
+uninstall its host service through the app if present, then open the unsigned
+PKG. Move any existing copy installed by dragging the app to Applications
+aside first. The installer targets `/Applications/RustDesk.app`.
 These apps are signed ad hoc without Developer ID signing or notarization; macOS
 may require approval in Privacy & Security. A real Mac-to-Linux session still
 needs testing. Push a change to its workflow,

@@ -155,5 +155,6 @@ jobs:
           name: rustdesk-lan-macos-${{ matrix.arch }}
           path: |
             build/releases/macos/*.zip
+            build/releases/macos/*.pkg
             build/releases/macos/*.sha256
           if-no-files-found: error

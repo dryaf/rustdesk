@@ -67,3 +67,52 @@ print(f'Packaged executable startup passed: {result.stdout.strip()}')
 PY
 (cd "$release_dir" && shasum -a 256 "$name.zip" > "$name.zip.sha256")
 printf 'Built: %s\n' "$archive"
+
+mkdir "$stage/scripts"
+cat > "$stage/scripts/preinstall" <<'EOF'
+#!/bin/bash
+set -eu
+[[ "$3" == / ]] || { echo "Install on the startup disk."; exit 1; }
+app=/Applications/RustDesk.app
+marker=/Applications/.rustdesk-lan-install
+if [[ -L /Applications || -L "$app" || -L "$marker" || ( -e "$marker" && ! -f "$marker" ) ||
+      ( -e "$app" && ( ! -d "$app" || ! -f "$marker" ) ) ]]; then
+    echo "Move the existing RustDesk installation aside first."
+    exit 1
+fi
+for plist in /Library/LaunchDaemons/com.carriez.RustDesk_service.plist \
+             /Library/LaunchAgents/com.carriez.RustDesk_server.plist; do
+    if [[ -e "$plist" || -L "$plist" ]]; then
+        echo "Uninstall the RustDesk host service through the app before updating."
+        exit 1
+    fi
+done
+if pgrep -x RustDesk >/dev/null; then echo "Close RustDesk before installing."; exit 1; fi
+EOF
+if [[ "$arch" == arm64 ]]; then
+    echo '[[ "$(sysctl -n hw.optional.arm64)" == 1 ]] || { echo "This installer requires Apple Silicon."; exit 1; }' >> "$stage/scripts/preinstall"
+fi
+chmod 755 "$stage/scripts/preinstall"
+
+# Keep the signed app at its fixed path even when another RustDesk copy is on disk.
+pkgbuild --analyze --root "$stage/install-check" "$stage/components.plist"
+python3 - "$stage/components.plist" <<'PY'
+import pathlib, plistlib, sys
+path = pathlib.Path(sys.argv[1])
+components = plistlib.loads(path.read_bytes())
+app = next(item for item in components if item['RootRelativeBundlePath'] == 'Applications/RustDesk.app')
+app.update(BundleIsRelocatable=False, BundleOverwriteAction='upgrade')
+app.pop('ChildBundles', None)
+path.write_bytes(plistlib.dumps([app]))
+PY
+pkgbuild --root "$stage/install-check" --install-location / --scripts "$stage/scripts" \
+    --component-plist "$stage/components.plist" --identifier com.github.dryaf.rustdesk-lan \
+    --version "$version" "$stage/$name.pkg"
+pkgutil --expand-full "$stage/$name.pkg" "$stage/expanded"
+payload="$stage/expanded/Payload/Applications"
+test -f "$payload/.rustdesk-lan-install"
+codesign --verify --deep --strict "$payload/RustDesk.app"
+lipo "$payload/RustDesk.app/Contents/MacOS/RustDesk" -verify_arch "$arch"
+mv "$stage/$name.pkg" "$release_dir/"
+(cd "$release_dir" && shasum -a 256 "$name.pkg" > "$name.pkg.sha256")
+printf 'Built: %s/%s.pkg\n' "$release_dir" "$name"

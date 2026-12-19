@@ -1,0 +1,52 @@
+name: LAN Linux installers
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [lan-only]
+    paths:
+      - .github/workflows/lan-linux.yml
+      - .github/scripts/package-lan-linux.sh
+      - build-lan.sh
+      - install-lan.sh
+      - res/rustdesk.service
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: github.repository == 'dryaf/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: '0'
+      CXXFLAGS: -include cstdint
+      PKG_CONFIG_PATH: ${{ github.workspace }}/build/lan-tools/pkgconfig
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: 1.75.0
+          components: rustfmt
+      - name: Build and test the Linux app
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debhelper libayatana-appindicator3-dev libasound2-dev libunwind-dev libva-dev
+          ./build-lan.sh --setup <<< y
+          ./build-lan.sh --release
+          cargo test --locked --release --lib --features flutter,linux-pkg-config lan_ -- --test-threads=1
+          (cd flutter && ../build/lan-tools/flutter/bin/flutter test --no-pub test/lan_network_policy_test.dart)
+      - name: Build and verify the Debian package and upgrade archive
+        run: bash .github/scripts/package-lan-linux.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rustdesk-lan-linux-x86_64
+          path: |
+            build/releases/linux/*.deb
+            build/releases/linux/*.tar.gz
+            build/releases/linux/*.sha256
+          if-no-files-found: error
