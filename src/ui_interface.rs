@@ -89,7 +89,7 @@ const INIT_ASYNC_JOB_STATUS: &str = " ";
 pub fn get_id() -> String {
     crate::lan::local_interfaces()
         .into_iter()
-        .map(|(ip, _)| ip)
+        .map(|lan| lan.ip)
         .filter(|ip| ip.is_ipv4())
         .find(|ip| !ip.is_loopback() && crate::lan_only::is_lan_ip(*ip))
         .map(|ip| ip.to_string())

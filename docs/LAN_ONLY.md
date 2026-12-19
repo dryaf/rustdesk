@@ -265,6 +265,35 @@ Options:
 - `--destdir DIR`: stage `Applications/RustDesk.app` and the ownership marker
   under DIR without sudo, launching the app, or changing the system installation.
 
+## Optional VPN access
+
+VPN access is off by default. Connect both computers to your VPN first. On each
+computer open **Settings → Security**, unlock the settings if needed, and select
+**Allow direct connections over VPN**. Enter the host's private tunnel address
+manually, for example `10.8.0.2:21118`. The LAN address on the home page and the
+discovery list still refer to local Ethernet and Wi-Fi networks.
+
+The equivalent setting in the existing `[options]` section of `RustDesk2.toml` is
+`allow-vpn-connections = 'Y'`. Remove that key or set it to `'N'` to disable VPN
+access. Prefer the checkbox while the service is running so the change reaches
+the host through IPC. The service refreshes listeners about once per second.
+Disabling the setting blocks new VPN sessions. Disconnect existing sessions
+separately.
+
+- Enabling this trusts **all supported active tunnel interfaces** for direct
+  incoming and outgoing sessions. Authentication and the host IP allowlist
+  still apply. Use the allowlist to narrow which VPN peers can connect.
+- The app recognizes Linux WireGuard and layer-3 TUN devices, macOS point-to-point
+  `utun` and `tun` interfaces, and Windows virtual, tunnel and PPP adapter types
+  including WireGuard. Detection uses OS adapter metadata. The app does not
+  create a VPN or verify the VPN provider.
+- Use IPv4 private addresses (RFC 1918) or IPv6 unique-local addresses on the
+  tunnel. Public IPs, hostnames, and shared addresses in `100.64.0.0/10` remain
+  blocked. A tunnel with a single-address prefix (`/32` or `/128`) works when
+  the OS selects its address for the peer route. TCP sockets bind to that adapter.
+- Discovery, wake-on-LAN, and port-forwarding destinations keep the original
+  LAN restrictions. RustDesk relays, proxies and cloud services stay disabled.
+
 ## Network boundary
 
 - Outgoing sessions parse IP literals before creating a direct TCP socket. They
@@ -275,10 +304,21 @@ Options:
 - Accepted addresses are IPv4 RFC 1918, IPv4 link-local, IPv6 unique-local,
   IPv6 link-local, and loopback. IPv4-mapped IPv6 addresses receive the IPv4 check.
   Unspecified, multicast, limited-broadcast, and public destinations are rejected.
-- The host checks incoming remote desktop and discovery source addresses too.
-  Authentication, approval prompts, permissions, and the existing direct TCP
-  session protocol remain in place.
-- Both port-forwarding implementations enforce the same destination policy.
+- By default, outgoing sessions and both port-forwarding implementations require
+  a matching subnet on an eligible local adapter. TCP listeners bind to individual
+  local addresses and check the source against the receiving adapter's subnet.
+  The optional VPN setting adds direct sessions on eligible tunnel interfaces.
+  The service refreshes listeners as addresses change. Loopback stays local.
+- Discovery broadcasts, replies and wake-on-LAN packets use sockets bound to the
+  selected adapter. Only broadcast reception uses an unspecified IPv4 address,
+  with the receiving interface restricted. **Settings → Security → Deny LAN
+  discovery** stops active scans and host replies. Cached peers can still appear.
+- Host authentication, approval prompts and permission checks still apply.
+  If **Only allow connection if RustDesk window is open** is checked, the service
+  alone is insufficient. Open the installed GUI on the host. For unattended
+  access, set a permanent password and clear that option on the host.
+- The legacy Sciter UI blocks network resources, script socket access and
+  external link launches. Its connection manager uses initials for avatars.
 - The native HTTP implementation, server registration, relay negotiation,
   NAT/STUN probes, account synchronization, downloads, recording upload, and
   Telegram transport have been removed. The Flutter HTTP entry point reports an
@@ -298,12 +338,21 @@ Options:
 
 ## Known limits
 
-- This is an address-based restriction. Private addresses routed through a VPN
-  are also accepted; globally routable addresses on a local network are rejected.
+- All eligible attached Ethernet and Wi-Fi subnets are trusted, including a
+  guest Wi-Fi network if connected. Use a host firewall for narrower access.
+  Routed private subnets and VPN adapters are excluded by default. Public
+  addresses remain excluded in both modes. Physical interface selection depends
+  on OS metadata. Linux checks Ethernet-type devices
+  with a sysfs device entry, macOS checks broadcast-capable `en` interfaces
+  with numeric suffixes, and Windows checks hardware Ethernet or Wi-Fi adapters.
+  Bridges, virtual adapters and restricted environments can lack eligible interfaces.
+  If enumeration or interface binding fails, that path stays unavailable.
+- The policy controls the app's sockets. It cannot police a separate proxy
+  running on an allowed peer, OS network mounts or applications launched in a session.
 - Enter IP literals rather than `.local` names. Scoped IPv6 addresses can use a
   numeric interface index, for example `[fe80::1%3]:21118`.
 - Discovery is IPv4 broadcast and finds hosts on the same broadcast domain. Use a
-  literal address across private subnets, for IPv6, or with a custom host port.
+  literal address on the same subnet for IPv6 or a custom host port.
 - The desktop displays the first eligible IPv4 address. On a machine with several
   interfaces, select the address reachable from the other computer.
 - Previously saved server IDs cannot connect. Refresh discovery or enter the IP
@@ -315,6 +364,22 @@ Options:
   macOS, and Windows; other operating systems are outside this variant's scope.
 
 ## Regression surface
+
+The interface restrictions, optional VPN access and window error handling change these paths.
+
+| Files | Behavior and reason |
+| --- | --- |
+| `Cargo.toml`, `Cargo.lock` | Use the existing locked `socket2` version directly and enable Windows network APIs to bind sockets to adapters. |
+| `libs/base/src/config/keys.rs`, `flutter/lib/consts.dart` | Register the disabled-by-default VPN option in Rust and Flutter. |
+| `flutter/lib/desktop/pages/desktop_setting_page.dart`, `src/ui/index.tis`, `src/lang/*.rs` | Expose the same option and explanation in desktop settings with localized text and English fallback. |
+| `src/lan_only.rs`, `src/lan/network.rs`, `src/platform/windows/lan.rs` | Select eligible adapters, check prefixes and IPv6 scopes, and bind to the chosen device. Opted-in tunnel sessions use the route-selected VPN source address. |
+| `src/lan.rs`, `src/ui_interface.rs` | Apply that selection to the displayed IP, discovery and wake-on-LAN. Honor discovery denial on both sides. |
+| `src/rendezvous_mediator.rs` | Replace wildcard TCP listening with per-address listeners that follow network and VPN setting changes. |
+| `src/client.rs`, `src/server/connection.rs`, `src/server/port_forward_mux.rs` | Bind direct sessions and both forwarding paths. The client also explains the existing window requirement for older hosts. |
+| `src/ui.rs`, `src/ui/cm.tis`, `src/ui/install.tis`, `src/ui/msgbox.tis` | Restrict legacy resource loading and remove remote avatar and external link paths. |
+| `README.md`, `docs/LAN_ONLY.md` | Document the new reachability limits, discovery behavior and unattended-access setting. |
+
+### Original LAN fork
 
 Every existing file changed below is needed either to remove external networking,
 enforce the LAN boundary, or make the retained direct connection usable.

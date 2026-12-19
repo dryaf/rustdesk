@@ -1384,6 +1384,13 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
       shareRdp(context, enabled),
       _OptionCheckBox(context, 'Deny LAN discovery', 'enable-lan-discovery',
           reverse: true, enabled: enabled),
+      _OptionCheckBox(
+        context,
+        'Allow direct connections over VPN',
+        kOptionAllowVpnConnections,
+        enabled: enabled,
+        trailing: const InfoTooltipIcon(tipKey: 'allow-vpn-connections-tip'),
+      ),
       ...directIp(context),
       whitelist(),
       idWhitelist(),

@@ -524,6 +524,7 @@ class MyIdMenu: Reactor.Component {
                 {!disable_settings && is_win ? <li #enable-block-input><span>{svg_checkmark}</span>{translate('Enable blocking user input')}</li> : ""}
                 {!disable_settings && (handler.get_supported_privacy_mode_impls() != '[]') && <li #enable-privacy-mode><span>{svg_checkmark}</span>{translate('Enable privacy mode')}</li>}
                 {!disable_settings && <li #enable-lan-discovery><span>{svg_checkmark}</span>{translate('Enable LAN discovery')}</li>}
+                {!disable_settings && <li #allow-vpn-connections title={translate('allow-vpn-connections-tip')}><span>{svg_checkmark}</span>{translate('Allow direct connections over VPN')}</li>}
                 <AudioInputs />
                 <Enhancements />
                 {!disable_settings && <li #allow-remote-config-modification><span>{svg_checkmark}</span>{translate('Enable remote configuration modification')}</li>}

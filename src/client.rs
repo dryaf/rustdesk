@@ -248,7 +248,7 @@ impl Client {
             bail!("Incoming only mode");
         }
         let addr = crate::lan_only::peer_addr(peer, (RELAY_PORT + 1) as u16)?;
-        let socket = timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)).await??;
+        let socket = timeout(CONNECT_TIMEOUT, crate::lan::connect_peer(addr)).await??;
         socket.set_nodelay(true)?;
         let local_addr = socket.local_addr()?;
         let stream = Stream::from(socket, local_addr);
@@ -3036,6 +3036,13 @@ lazy_static::lazy_static! {
             text: "Login screen using Wayland is not supported",
             link: "https://rustdesk.com/docs/en/manual/linux/#login-screen",
             try_again: true,
+        }), ("The main window is not open", LoginErrorMsgBox{
+            msgtype: "error",
+            title: "Login Error",
+            text: "The remote computer requires the RustDesk main window to be open, even when the service is running. \
+                   Open RustDesk there, or for unattended access, turn off \"Only allow connection if RustDesk window is open\" in Settings > Security.",
+            link: "",
+            try_again: false,
         }), (LOGIN_MSG_NO_PASSWORD_ACCESS, LoginErrorMsgBox{
             msgtype: "wait-remote-accept-nook",
             title: "Prompt",

@@ -31,7 +31,6 @@ class MsgboxComponent: Reactor.Component {
         this.type = params.type;
         this.title = params.title;
         this.content = params.content;
-        this.link = params.link;
         this.remember = params.remember;
         this.callback = params.callback;
         this.hasRetry = params.hasRetry;
@@ -124,7 +123,6 @@ class MsgboxComponent: Reactor.Component {
         var content = this.getContent();
         var hasCancel = this.type.indexOf("error") < 0 && this.type.indexOf("nocancel") < 0 && this.type != "restarting";
         var hasOk = this.type != "connecting" && this.type != "success" && this.type.indexOf("nook") < 0;
-        var hasLink = this.link != "";
         var hasClose = this.type.indexOf("hasclose") >= 0;
         var isInsecureConnection = this.type.indexOf("insecure-connection") >= 0;
         var show_progress = this.type == "connecting";
@@ -155,7 +153,6 @@ class MsgboxComponent: Reactor.Component {
                     {hasCancel || this.hasRetry ? <button .button #cancel .outline>{translate(this.hasRetry ? "OK" : "Cancel")}</button> : ""}
                     {this.hasSkip() ? <button .button #skip .outline>{translate('Skip')}</button> : ""}
                     {!isInsecureConnection && (hasOk || this.hasRetry) ? <button .button #submit>{translate(this.hasRetry ? "Retry" : "OK")}</button> : ""}
-                    {hasLink ? <button .button #jumplink .outline>{translate('JumpLink')}</button> : ""}
                     {hasClose ? (isInsecureConnection ? <button .button #cancel>{translate('Disconnect')}</button> : <button .button #cancel .outline>{translate('Close')}</button>) : ""}
                     {this.getScreenshotButtons()}
                 </div>
@@ -198,12 +195,6 @@ class MsgboxComponent: Reactor.Component {
         if (this.close) this.close();
     }
 
-    event click $(button#jumplink) {
-        if (this.link.indexOf("http") == 0) {
-            Sciter.launch(this.link);
-        }
-    }
-    
     event click $(button#submit) {
         if (this.type == "error") {
             if (this.hasRetry) {

@@ -6814,6 +6814,7 @@ dependencies = [
  "serde_repr",
  "sha2",
  "shutdown_hooks",
+ "socket2 0.5.10",
  "softbuffer",
  "sys-locale",
  "system_shutdown",

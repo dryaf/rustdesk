@@ -14,10 +14,21 @@ Use these builds or build this source for both computers. Upstream RustDesk
 downloads do not contain the LAN-only changes.
 
 Start the host service, set a password, and connect from the other computer using
-the host's private IP (for example `192.168.1.20`). Direct access is enabled whenever
-the service is running. The default port is TCP **21118**; LAN discovery uses UDP
-**21119**. Allow these ports from your LAN in the host firewall. A custom port can
-be entered as `192.168.1.20:21118`.
+the host's private IP (for example `192.168.1.20`). By default both computers
+must share a directly connected Ethernet or Wi-Fi subnet. Build this
+source on both machines for these restrictions. The linked 1.5.0 releases predate
+them. The default port is TCP **21118** and LAN discovery uses UDP **21119**.
+Allow these ports from your LAN in the host firewall. A custom port can be
+entered as `192.168.1.20:21118`.
+
+To use WireGuard or another [supported VPN](docs/LAN_ONLY.md#optional-vpn-access),
+enable **Settings → Security → Allow direct connections over VPN** on both
+computers. Connect to the host's private VPN IP. Discovery stays on the LAN.
+
+For unattended access, set a permanent password on the host. In **Settings →
+Security**, clear **Only allow connection if RustDesk window is open** if you
+want to connect while its main window is closed. **Deny LAN discovery** disables
+scans and replies. You can still enter the host's address directly.
 
 ID servers, relays, NAT/STUN/WebRTC negotiation, HTTP services, account sync,
 automatic updates, downloads, Telegram, and remote avatars are removed or

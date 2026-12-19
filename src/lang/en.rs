@@ -296,5 +296,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("wayland-drm-tip", "For unattended access on Wayland, try DRM screen capture, or use X11 if it does not work."),
         ("login-wayland-drm-tip", "To access the Wayland login screen, try DRM screen capture or switch it to X11."),
         ("unicode-input-tip", "Capture Unicode text sent by tools such as KeePassXC Auto-Type. Requires input source 1."),
+        ("allow-vpn-connections-tip", "Enable this on both computers and enter the host’s private VPN address. This allows incoming and outgoing connections on all supported VPN interfaces. LAN discovery stays on Ethernet and Wi-Fi."),
     ].iter().cloned().collect();
 }

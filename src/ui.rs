@@ -78,12 +78,18 @@ pub fn start(args: &mut [String]) {
         sciter::GFX_LAYER::WARP
     )));
     use sciter::SCRIPT_RUNTIME_FEATURES::*;
-    allow_err!(sciter::set_options(sciter::RuntimeOptions::ScriptFeatures(
-        ALLOW_FILE_IO as u8 | ALLOW_SOCKET_IO as u8 | ALLOW_EVAL as u8 | ALLOW_SYSINFO as u8
-    )));
+    if sciter::set_options(sciter::RuntimeOptions::ScriptFeatures(
+        ALLOW_FILE_IO as u8 | ALLOW_EVAL as u8 | ALLOW_SYSINFO as u8,
+    ))
+    .is_err()
+    {
+        log::error!("Cannot restrict Sciter script permissions");
+        return;
+    }
     let mut frame = sciter::WindowBuilder::main_window().create();
     #[cfg(windows)]
     allow_err!(sciter::set_options(sciter::RuntimeOptions::UxTheming(true)));
+    frame.sciter_handler(UIHostHandler {});
     frame.set_title(&crate::get_app_name());
     #[cfg(target_os = "macos")]
     crate::platform::delegate::make_menubar(frame.get_host(), args.is_empty());
@@ -104,14 +110,12 @@ pub fn start(args: &mut [String]) {
         std::thread::spawn(move || check_zombie());
         crate::common::check_software_update();
         frame.event_handler(UI {});
-        frame.sciter_handler(UIHostHandler {});
         page = "index.html";
         // Start pulse audio local server.
         #[cfg(target_os = "linux")]
         std::thread::spawn(crate::ipc::start_pa);
     } else if args[0] == "--install" {
         frame.event_handler(UI {});
-        frame.sciter_handler(UIHostHandler {});
         page = "install.html";
     } else if args[0] == "--cm" {
         frame.register_behavior("connection-manager", move || {
@@ -176,13 +180,15 @@ pub fn start(args: &mut [String]) {
         frame.load_html(html.as_bytes(), Some(page));
     }
     #[cfg(not(feature = "inline"))]
-    frame.load_file(&format!(
-        "file://{}/src/ui/{}",
-        std::env::current_dir()
-            .map(|c| c.display().to_string())
-            .unwrap_or("".to_owned()),
-        page
-    ));
+    if let Some(url) = std::env::current_dir()
+        .ok()
+        .and_then(|dir| url::Url::from_file_path(dir.join("src/ui").join(page)).ok())
+    {
+        frame.load_file(url.as_str());
+    } else {
+        log::error!("Cannot resolve local UI path");
+        return;
+    }
     let hide_cm = *cm::HIDE_CM.lock().unwrap();
     if !args.is_empty() && args[0] == "--cm" && hide_cm {
         // run_app calls expand(show) + run_loop, we use collapse(hide) + run_loop instead to create a hidden window
@@ -815,7 +821,38 @@ impl sciter::EventHandler for UI {
     }
 }
 
+fn local_ui_resource(uri: &str) -> bool {
+    uri.starts_with("data:")
+        || uri.starts_with("stock:")
+        || (uri.starts_with("file:///") && !uri.starts_with("file:////") && !uri.contains('\\'))
+}
+
+#[test]
+fn lan_sciter_rejects_external_resources() {
+    assert!(local_ui_resource("file:///app/src/ui/index.html"));
+    assert!(local_ui_resource("data:image/png;base64,AAAA"));
+    for url in [
+        "https://example.com/avatar",
+        "file://host/share",
+        "file:////host/share",
+    ] {
+        assert!(!local_ui_resource(url));
+    }
+}
+
 impl sciter::host::HostHandler for UIHostHandler {
+    fn on_data_load(
+        &mut self,
+        request: &mut sciter::host::SCN_LOAD_DATA,
+    ) -> Option<sciter::host::LOAD_RESULT> {
+        let uri = sciter::utf::w2s(request.uri);
+        if local_ui_resource(&uri) {
+            None
+        } else {
+            Some(sciter::host::LOAD_RESULT::LOAD_DISCARD)
+        }
+    }
+
     fn on_graphics_critical_failure(&mut self) {
         log::error!("Critical rendering error: e.g. DirectX gfx driver error. Most probably bad gfx drivers.");
     }

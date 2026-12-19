@@ -17,6 +17,13 @@ pub fn is_lan_ip(ip: IpAddr) -> bool {
     }
 }
 
+pub(crate) fn is_vpn_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_private(),
+        IpAddr::V6(ip) => (ip.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
 pub fn peer_addr(peer: &str, default_port: u16) -> Result<SocketAddr> {
     // Parse literals before opening a socket: DNS and proxies can leave the LAN.
     let addr = peer.parse::<SocketAddr>().ok().or_else(|| {
@@ -33,9 +40,121 @@ pub fn peer_addr(peer: &str, default_port: u16) -> Result<SocketAddr> {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LanInterface {
+    pub ip: IpAddr,
+    pub name: String,
+    pub index: u32,
+    pub prefix: u8,
+    pub vpn: bool,
+}
+
+impl LanInterface {
+    pub fn allows_session(&self, peer: SocketAddr, allow_vpn: bool) -> bool {
+        if !self.vpn {
+            return self.allows(peer);
+        }
+        // WireGuard often assigns a single /32 or /128. Its routes define reachable peers.
+        allow_vpn
+            && is_vpn_ip(self.ip)
+            && is_vpn_ip(peer.ip())
+            && match (self.ip, peer) {
+                (IpAddr::V4(_), SocketAddr::V4(_)) => true,
+                (IpAddr::V6(_), SocketAddr::V6(v6)) => {
+                    v6.scope_id() == 0 || v6.scope_id() == self.index
+                }
+                _ => false,
+            }
+    }
+
+    pub fn allows(&self, peer: SocketAddr) -> bool {
+        if self.vpn
+            || self.prefix == 0
+            || !is_lan_ip(peer.ip())
+            || !is_lan_ip(self.ip)
+            || peer.ip().is_loopback() != self.ip.is_loopback()
+        {
+            return false;
+        }
+        match (self.ip, peer) {
+            (IpAddr::V4(local), SocketAddr::V4(remote)) if self.prefix <= 32 => {
+                let difference = u32::from(local) ^ u32::from(*remote.ip());
+                difference.leading_zeros() >= self.prefix.into()
+            }
+            (IpAddr::V6(local), SocketAddr::V6(remote)) if self.prefix <= 128 => {
+                let difference = u128::from(local) ^ u128::from(*remote.ip());
+                difference.leading_zeros() >= self.prefix.into()
+                    && (remote.scope_id() == 0 || remote.scope_id() == self.index)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn local_addr(&self, port: u16) -> SocketAddr {
+        let mut addr = SocketAddr::new(self.ip, port);
+        if let SocketAddr::V6(v6) = &mut addr {
+            if v6.ip().segments()[0] & 0xffc0 == 0xfe80 {
+                v6.set_scope_id(self.index);
+            }
+        }
+        addr
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lan_requires_a_matching_subnet_and_scope() {
+        let mut lan = LanInterface {
+            ip: "192.168.1.130".parse().unwrap(),
+            name: "en0".into(),
+            prefix: 25,
+            vpn: false,
+            index: 3,
+        };
+        let peer = |value| peer_addr(value, 21118).unwrap();
+        assert!(lan.allows(peer("192.168.1.254")));
+        assert!(!lan.allows(peer("192.168.1.1")));
+        assert!(!lan.allows(peer("10.0.0.1")));
+        assert!(!lan.allows_session(peer("10.0.0.1"), true));
+        lan.prefix = 0;
+        assert!(!lan.allows(peer("192.168.1.254")));
+        lan.ip = "fe80::2".parse().unwrap();
+        lan.prefix = 64;
+        assert!(lan.allows(peer("[fe80::1%3]:21118")));
+        assert!(!lan.allows(peer("[fe80::1%4]:21118")));
+        assert!(!lan.allows(peer("fd00::1")));
+        assert_eq!(lan.local_addr(21118), peer("[fe80::2%3]:21118"));
+    }
+
+    #[test]
+    fn lan_vpn_sessions_require_opt_in_and_private_addresses() {
+        let mut tunnel = LanInterface {
+            ip: "10.8.0.1".parse().unwrap(),
+            name: "wg0".into(),
+            prefix: 32,
+            index: 4,
+            vpn: true,
+        };
+        let peer = "10.8.0.2:21118".parse().unwrap();
+        assert!(!tunnel.allows_session(peer, false));
+        assert!(tunnel.allows_session(peer, true));
+        assert!(!tunnel.allows(peer));
+        for ip in [
+            "8.8.8.8:21118",
+            "127.0.0.1:21118",
+            "169.254.0.1:21118",
+            "[fd00::2]:21118",
+        ] {
+            assert!(!tunnel.allows_session(ip.parse().unwrap(), true));
+        }
+        tunnel.ip = "fd00::1".parse().unwrap();
+        tunnel.prefix = 128;
+        assert!(tunnel.allows_session("[fd00::2]:21118".parse().unwrap(), true));
+        assert!(!tunnel.allows_session("[2001:db8::1]:21118".parse().unwrap(), true));
+    }
 
     #[test]
     fn accepts_lan_literals_and_ports() {

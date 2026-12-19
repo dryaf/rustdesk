@@ -1949,7 +1949,7 @@ impl Connection<'_> {
                 return false;
             }
         };
-        match timeout(3000, TcpStream::connect(target)).await {
+        match timeout(3000, crate::lan::connect(target)).await {
             Ok(Ok(sock)) => {
                 self.port_forward_socket = Some(Framed::new(sock, BytesCodec::new()));
                 true

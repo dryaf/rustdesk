@@ -1,10 +1,10 @@
+use crate::lan_only::LanInterface;
 #[cfg(not(target_os = "ios"))]
 use hbb_common::whoami;
 use hbb_common::{
     allow_err,
     anyhow::bail,
-    config::Config,
-    config::{self, RENDEZVOUS_PORT},
+    config::{self, Config, RENDEZVOUS_PORT},
     log,
     protobuf::Message as _,
     rendezvous_proto::*,
@@ -18,11 +18,14 @@ use hbb_common::{
 
 use std::{
     collections::HashMap,
-    net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket},
+    net::{IpAddr, SocketAddr, UdpSocket},
     sync::Arc,
 };
 
 mod discovery;
+mod network;
+
+pub(crate) use network::{connect, connect_peer, host_interfaces, local_interfaces};
 
 type Message = RendezvousMessage;
 
@@ -31,94 +34,120 @@ type Message = RendezvousMessage;
 fn lan_interface_enumeration_includes_loopback() {
     assert!(local_interfaces()
         .iter()
-        .any(|(ip, name)| ip.is_loopback() && !name.is_empty()));
+        .any(|lan| lan.ip.is_loopback() && !lan.name.is_empty()));
 }
 
-pub(crate) fn local_interfaces() -> Vec<(IpAddr, String)> {
-    #[cfg(windows)]
-    return crate::platform::windows::lan::local_interfaces();
+fn discovery_enabled() -> bool {
+    let key = base::config::keys::OPTION_ENABLE_LAN_DISCOVERY;
+    config::option2bool(key, &crate::ui_interface::get_option(key))
+}
 
-    // default-net's enumeration sends gateway probes to a public IP.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    match nix::ifaddrs::getifaddrs() {
-        Ok(interfaces) => {
-            return interfaces
-                .filter_map(|interface| {
-                    let addr = interface.address?;
-                    let ip = addr
-                        .as_sockaddr_in()
-                        .map(|addr| IpAddr::V4(addr.ip()))
-                        .or_else(|| addr.as_sockaddr_in6().map(|addr| IpAddr::V6(addr.ip())))?;
-                    Some((ip, interface.interface_name))
-                })
-                .collect();
-        }
-        Err(err) => hbb_common::throttled_log!(
-            std::time::Duration::from_secs(30),
-            warn,
-            "Cannot enumerate LAN interfaces: {err}"
-        ),
-    }
-    #[cfg(not(windows))]
-    Vec::new()
+#[cfg(not(target_os = "ios"))]
+fn can_respond() -> bool {
+    Config::get_bool_option(base::config::keys::OPTION_ENABLE_LAN_DISCOVERY)
+        && !Config::get_bool_option("stop-service")
 }
 
 #[cfg(not(target_os = "ios"))]
 pub(super) fn start_listening() -> ResultType<()> {
-    let addr = SocketAddr::from(([0, 0, 0, 0], get_broadcast_port()));
-    let socket = std::net::UdpSocket::bind(addr)?;
-    socket.set_read_timeout(Some(std::time::Duration::from_millis(1000)))?;
-    log::info!("lan discovery listener started");
+    use std::{io::ErrorKind, time::Duration};
+
+    let mut listeners: Vec<(LanInterface, UdpSocket)> = Vec::new();
+    let mut buf = [0; 2048];
     loop {
-        let mut buf = [0; 2048];
-        if let Ok((len, addr)) = socket.recv_from(&mut buf) {
-            if !crate::lan_only::is_lan_ip(addr.ip()) {
+        if !can_respond() {
+            listeners.clear();
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        let interfaces = local_interfaces();
+        listeners.retain(|(lan, _)| interfaces.contains(lan));
+        for lan in interfaces {
+            if !lan.ip.is_ipv4()
+                || lan.ip.is_loopback()
+                || listeners.iter().any(|(bound, _)| *bound == lan)
+            {
                 continue;
             }
-            if let Ok(msg_in) = Message::parse_from_bytes(&buf[0..len]) {
-                match msg_in.union {
-                    Some(rendezvous_message::Union::PeerDiscovery(p)) => {
-                        if p.cmd == "ping"
-                            && config::option2bool(
-                                "enable-lan-discovery",
-                                &Config::get_option("enable-lan-discovery"),
-                            )
-                        {
-                            let id = Config::get_id();
-                            if p.id == id {
-                                continue;
-                            }
-                            if let Some(self_addr) = get_ipaddr_by_peer(&addr) {
-                                let mut msg_out = Message::new();
-                                let mut hostname = crate::whoami_hostname();
-                                // The default hostname is "localhost" which is a bit confusing
-                                if hostname == "localhost" {
-                                    hostname = "unknown".to_owned();
-                                }
-                                let peer = PeerDiscovery {
-                                    cmd: "pong".to_owned(),
-                                    mac: get_mac(&self_addr),
-                                    id,
-                                    hostname,
-                                    username: crate::platform::get_active_username(),
-                                    platform: whoami::platform().to_string(),
-                                    ..Default::default()
-                                };
-                                msg_out.set_peer_discovery(peer);
-                                socket.send_to(&msg_out.write_to_bytes()?, addr).ok();
-                            }
+            match lan.udp_socket(get_broadcast_port()) {
+                Ok(socket) => {
+                    socket.set_read_timeout(Some(Duration::from_millis(100)))?;
+                    listeners.push((lan, socket));
+                }
+                Err(err) => hbb_common::throttled_log!(
+                    Duration::from_secs(30),
+                    warn,
+                    "Cannot listen for discovery on {}: {err}",
+                    lan.ip
+                ),
+            }
+        }
+        if listeners.is_empty() {
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline && can_respond() {
+            for (lan, socket) in &listeners {
+                match socket.recv_from(&mut buf) {
+                    Ok((len, addr)) if lan.allows(addr) && can_respond() => {
+                        if let Err(err) = reply_to_ping(lan, addr, &buf[..len]) {
+                            hbb_common::throttled_log!(
+                                Duration::from_secs(30),
+                                warn,
+                                "Cannot reply to LAN discovery: {err}"
+                            );
                         }
                     }
-                    _ => {}
+                    Ok(_) => {}
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                        ) => {}
+                    Err(err) => return Err(err.into()),
                 }
             }
         }
     }
 }
 
+#[cfg(not(target_os = "ios"))]
+fn reply_to_ping(lan: &LanInterface, addr: SocketAddr, buf: &[u8]) -> ResultType<()> {
+    let Some(rendezvous_message::Union::PeerDiscovery(p)) = Message::parse_from_bytes(buf)?.union
+    else {
+        return Ok(());
+    };
+    let id = Config::get_id();
+    if p.cmd != "ping" || p.id == id {
+        return Ok(());
+    }
+    let mut hostname = crate::whoami_hostname();
+    if hostname == "localhost" {
+        hostname = "unknown".to_owned();
+    }
+    let mut reply = Message::new();
+    reply.set_peer_discovery(PeerDiscovery {
+        cmd: "pong".to_owned(),
+        mac: get_mac(lan),
+        id,
+        hostname,
+        username: crate::platform::get_active_username(),
+        platform: whoami::platform().to_string(),
+        ..Default::default()
+    });
+    if can_respond() {
+        lan.udp_socket(0)?.send_to(&reply.write_to_bytes()?, addr)?;
+    }
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 pub async fn discover() -> ResultType<()> {
-    let sockets = create_broadcast_sockets();
+    if !discovery_enabled() {
+        return Ok(());
+    }
+    let sockets = tokio::task::spawn_blocking(create_broadcast_sockets).await?;
     let peers = config::LanPeers::load().peers;
     send_query(&sockets)?;
     let deadline = Instant::now() + discovery::SCAN_DURATION;
@@ -130,20 +159,27 @@ pub async fn discover() -> ResultType<()> {
 }
 
 pub fn send_wol(id: String) {
+    let peers = config::LanPeers::load();
+    let Some(peer) = peers.peers.iter().find(|peer| peer.id == id) else {
+        return;
+    };
     let interfaces = local_interfaces();
-    for peer in &config::LanPeers::load().peers {
-        if peer.id == id {
-            for (_, mac) in peer.ip_mac.iter() {
-                if let Ok(mac_addr) = mac.parse() {
-                    for (ip, _) in &interfaces {
-                        if ip.is_ipv4() && crate::lan_only::is_lan_ip(*ip) {
-                            log::info!("Send wol to {mac_addr} of {ip}");
-                            allow_err!(wol::send_wol(mac_addr, None, Some(*ip)));
-                        }
-                    }
-                }
+    for (ip, mac) in &peer.ip_mac {
+        let (Ok(ip), Ok(mac)) = (ip.parse::<IpAddr>(), mac.parse::<wol::MacAddr>()) else {
+            continue;
+        };
+        // wol::send_wol cannot pin a socket to a device when routes overlap.
+        let mut packet = [0xff; 102];
+        for chunk in packet[6..].chunks_exact_mut(6) {
+            chunk.copy_from_slice(&mac.0);
+        }
+        for lan in &interfaces {
+            if lan.ip.is_ipv4() && !lan.ip.is_loopback() && lan.allows(SocketAddr::new(ip, 9)) {
+                allow_err!(lan.udp_socket(0).and_then(|socket| {
+                    socket.set_broadcast(true)?;
+                    socket.send_to(&packet, SocketAddr::from(([255, 255, 255, 255], 9)))
+                }));
             }
-            break;
         }
     }
 }
@@ -153,72 +189,38 @@ fn get_broadcast_port() -> u16 {
     (RENDEZVOUS_PORT + 3) as _
 }
 
-fn get_mac(_ip: &IpAddr) -> String {
+fn get_mac(_lan: &LanInterface) -> String {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    if let Ok(mac) = get_mac_by_ip(_ip) {
-        mac.to_string()
-    } else {
-        "".to_owned()
+    match mac_address::mac_address_by_name(&_lan.name) {
+        Ok(Some(mac)) => return mac.to_string(),
+        Ok(None) => {}
+        Err(err) => log::trace!("Cannot read LAN MAC address: {err}"),
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    "".to_owned()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn get_mac_by_ip(ip: &IpAddr) -> ResultType<String> {
-    for (addr, name) in local_interfaces() {
-        if addr == *ip {
-            if let Some(mac) = mac_address::mac_address_by_name(&name)? {
-                return Ok(mac.to_string());
-            }
-        }
-    }
-    bail!("No interface found for ip: {:?}", ip);
-}
-
-// Mainly from https://github.com/shellrow/default-net/blob/cf7ca24e7e6e8e566ed32346c9cfddab3f47e2d6/src/interface/shared.rs#L4
-fn get_ipaddr_by_peer<A: ToSocketAddrs>(peer: A) -> Option<IpAddr> {
-    let socket = match UdpSocket::bind("0.0.0.0:0") {
-        Ok(s) => s,
-        Err(_) => return None,
-    };
-
-    match socket.connect(peer) {
-        Ok(()) => (),
-        Err(_) => return None,
-    };
-
-    match socket.local_addr() {
-        Ok(addr) => return Some(addr.ip()),
-        Err(_) => return None,
-    };
+    String::new()
 }
 
 #[derive(Default)]
 struct BroadcastSockets {
-    sockets: Vec<UdpSocket>,
+    sockets: Vec<(UdpSocket, LanInterface)>,
     local_macs: HashMap<IpAddr, String>,
 }
 
 fn create_broadcast_sockets() -> BroadcastSockets {
     let mut broadcast = BroadcastSockets::default();
-    let mut ipv4s = Vec::new();
-    for (ip, _) in local_interfaces() {
-        if let IpAddr::V4(ip) = ip {
-            if crate::lan_only::is_lan_ip(ip.into()) {
-                ipv4s.push(ip);
-                let mac = get_mac(&IpAddr::V4(ip));
-                if !mac.is_empty() {
-                    broadcast.local_macs.insert(IpAddr::V4(ip), mac);
+    for lan in local_interfaces() {
+        if lan.ip.is_ipv4() && !lan.ip.is_loopback() {
+            match lan.udp_socket(0).and_then(|s| {
+                s.set_broadcast(true)?;
+                Ok(s)
+            }) {
+                Ok(socket) => {
+                    let mac = get_mac(&lan);
+                    if !mac.is_empty() {
+                        broadcast.local_macs.insert(lan.ip, mac);
+                    }
+                    broadcast.sockets.push((socket, lan));
                 }
-            }
-        }
-    }
-    ipv4s.push(Ipv4Addr::UNSPECIFIED); // for robustness
-    for v4_addr in ipv4s {
-        if let Ok(s) = UdpSocket::bind(SocketAddr::from((v4_addr, 0))) {
-            if s.set_broadcast(true).is_ok() {
-                broadcast.sockets.push(s);
+                Err(err) => log::trace!("Cannot bind LAN discovery socket: {err}"),
             }
         }
     }
@@ -250,7 +252,10 @@ fn send_query(broadcast: &BroadcastSockets) -> ResultType<()> {
     msg_out.set_peer_discovery(peer);
     let out = msg_out.write_to_bytes()?;
     let maddr = SocketAddr::from(([255, 255, 255, 255], get_broadcast_port()));
-    for socket in &broadcast.sockets {
+    for (socket, _) in &broadcast.sockets {
+        if !discovery_enabled() {
+            break;
+        }
         allow_err!(socket.send_to(&out, maddr));
     }
     log::info!("discover ping sent");
@@ -259,20 +264,15 @@ fn send_query(broadcast: &BroadcastSockets) -> ResultType<()> {
 
 fn wait_response(
     socket: UdpSocket,
+    lan: LanInterface,
     timeout: Option<std::time::Duration>,
     scan: Arc<discovery::Scan>,
 ) -> ResultType<()> {
-    let local_ip = socket
-        .local_addr()
-        .ok()
-        .map(|addr| addr.ip())
-        .filter(|ip| !ip.is_unspecified());
-
     socket.set_read_timeout(timeout)?;
-    while scan.is_open() {
+    while scan.is_open() && discovery_enabled() {
         let mut buf = [0; 2048];
         if let Some((len, addr)) = scan.accept(socket.recv_from(&mut buf))? {
-            if !crate::lan_only::is_lan_ip(addr.ip()) {
+            if !lan.allows(addr) || !discovery_enabled() {
                 continue;
             }
             if let Ok(msg_in) = Message::parse_from_bytes(&buf[0..len]) {
@@ -283,9 +283,7 @@ fn wait_response(
                                 continue;
                             }
 
-                            let local_mac = local_ip
-                                .or_else(|| get_ipaddr_by_peer(&addr))
-                                .and_then(|ip| scan.local_macs.get(&ip));
+                            let local_mac = scan.local_macs.get(&lan.ip);
                             if p.mac.is_empty() || local_mac != Some(&p.mac) {
                                 scan.submit(config::DiscoveryPeer {
                                     id: addr.ip().to_string(),
@@ -312,11 +310,12 @@ fn spawn_wait_responses(
 ) -> Receiver<config::DiscoveryPeer> {
     let (tx, rx) = channel(discovery::MAX_PEERS);
     let tx = Arc::new(discovery::Scan::new(deadline, tx, broadcast.local_macs));
-    for socket in broadcast.sockets {
+    for (socket, lan) in broadcast.sockets {
         let tx_clone = tx.clone();
         std::thread::spawn(move || {
             allow_err!(wait_response(
                 socket,
+                lan,
                 Some(std::time::Duration::from_millis(10)),
                 tx_clone
             ));
