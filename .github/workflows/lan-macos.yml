@@ -1,6 +1,7 @@
 name: LAN macOS build
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [lan-only]
