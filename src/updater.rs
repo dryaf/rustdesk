@@ -61,37 +61,45 @@ fn has_no_controlling_conns() -> bool {
 
 #[cfg(target_os = "macos")]
 pub fn has_no_active_conns_ipc() -> bool {
-    let rt = match hbb_common::tokio::runtime::Runtime::new() {
-        Ok(rt) => rt,
-        Err(_) => return false,
+    let result = match hbb_common::tokio::runtime::Runtime::new() {
+        Ok(rt) => rt.block_on(query_no_active_conns_ipc()),
+        Err(err) => Err(hbb_common::anyhow::anyhow!(
+            "failed to create IPC runtime: {err}"
+        )),
     };
-    rt.block_on(async {
-        // Use the same GUI-domain-filtered UID set as the update script.
-        // Shell-only SSH/TTY users are excluded, while an empty GUI set maps
-        // to UID 0 so the LoginWindow server is queried rather than assumed idle.
-        let uids = crate::platform::get_logged_in_uids();
-        // Check each user's server — fail closed if any has active connections
-        for uid in uids {
-            if let Ok(mut conn) = crate::ipc::connect_for_uid(1000, uid, "").await {
-                if conn.send(&crate::ipc::Data::HasNoActiveConns(None)).await.is_ok() {
-                    match conn.next_timeout(1000).await {
-                        Ok(Some(crate::ipc::Data::HasNoActiveConns(Some(true)))) => {
-                            // Explicit no active connections — safe to continue
-                        }
-                        Ok(Some(crate::ipc::Data::HasNoActiveConns(Some(false)))) => {
-                            return false; // Explicit active connections
-                        }
-                        _ => {
-                            return false; // Timeout/error/unexpected — fail closed
-                        }
-                    }
-                } else {
-                    return false; // Send failed — fail closed
-                }
-            } else {
-                return false; // Connection failed — fail closed
-            }
+    match result {
+        Ok(no_active_conns) => no_active_conns,
+        Err(err) => {
+            hbb_common::log::warn!(
+                "[root-update] Unable to determine active connection state; deferring update: {}",
+                err
+            );
+            false
         }
-        true // All users explicitly confirmed no active connections
-    })
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn query_no_active_conns_ipc() -> ResultType<bool> {
+    const IPC_TIMEOUT_MS: u64 = 1_000;
+    // An empty GUI user set maps to UID 0 so LoginWindow must also confirm it is idle.
+    let uids = crate::platform::get_logged_in_uids();
+    for uid in uids {
+        let mut conn = crate::ipc::connect_for_uid(IPC_TIMEOUT_MS, uid, "")
+            .await
+            .map_err(|err| {
+                hbb_common::anyhow::anyhow!("IPC connection failed for uid {uid}: {err}")
+            })?;
+        conn.send(&crate::ipc::Data::HasNoActiveConns(None))
+            .await
+            .map_err(|err| hbb_common::anyhow::anyhow!("IPC send failed for uid {uid}: {err}"))?;
+        match conn.next_timeout(IPC_TIMEOUT_MS).await {
+            Ok(Some(crate::ipc::Data::HasNoActiveConns(Some(true)))) => {}
+            Ok(Some(crate::ipc::Data::HasNoActiveConns(Some(false)))) => return Ok(false),
+            Ok(Some(_)) => bail!("unexpected active-connection IPC response for uid {uid}"),
+            Ok(None) => bail!("active-connection IPC closed for uid {uid}"),
+            Err(err) => bail!("active-connection IPC failed for uid {uid}: {err}"),
+        }
+    }
+    Ok(true)
 }

@@ -1,6 +1,6 @@
 [package]
 name = "rustdesk"
-version = "1.5.0"
+version = "1.5.5"
 authors = ["rustdesk <info@rustdesk.com>"]
 edition = "2021"
 build= "build.rs"
@@ -127,6 +127,8 @@ winapi = { version = "0.3", features = [
     "ws2ipdef",
 ] }
 windows = { version = "0.61", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
     "Win32",
     "Win32_Foundation",
     "Win32_Security",
@@ -143,6 +145,7 @@ windows = { version = "0.61", features = [
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
@@ -151,7 +154,6 @@ windows-service = "0.6"
 virtual_display = { path = "libs/virtual_display" }
 remote_printer = { path = "libs/remote_printer" }
 impersonate_system = { git = "https://github.com/rustdesk-org/impersonate-system" }
-shared_memory = "0.12"
 tauri-winrt-notification = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -204,8 +206,18 @@ terminfo = "0.8"
 winit = "0.30"
 wayland-client = "0.31"
 xkbcommon-dl = { version = "0.4", features = ["x11"] }
+# Privacy mode. Already built for winit and softbuffer; the optional x11rb 0.12 above serves
+# file copy-paste only.
+drm = "0.12"
+wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+x11rb-randr = { package = "x11rb", version = "0.13", features = ["randr"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+# Cargo.lock holds openssl at 0.10.78 / openssl-sys 0.9.114, the last releases that build on
+# Rust 1.75 (0.10.79+ needs 1.80). RUSTSEC-2026-0474, -0476 and -0477, fixed only in 0.10.79+,
+# do not apply: only native-tls uses this crate, and neither it nor RustDesk calls
+# X509Ref::ocsp_responders or an AES key-wrap-with-padding cipher.
 openssl = { version = "0.10", features = ["vendored"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
@@ -251,6 +263,9 @@ name = "RustDesk"
 identifier = "com.carriez.rustdesk"
 icon = ["res/32x32.png", "res/128x128.png", "res/128x128@2x.png"]
 osx_minimum_system_version = "10.14"
+# View Camera needs NSCameraUsageDescription or macOS kills the process at the
+# camera permission prompt; the Flutter bundle gets it via its own Info.plist.
+osx_info_plist_exts = ["res/osx_camera_info.plist"]
 
 #https://github.com/johnthagen/min-sized-rust
 [profile.release]
@@ -263,3 +278,8 @@ rpath = true
 
 [profile.dev]
 debug = 1
+
+# sciter-rs transmutes OR'ed flags into fieldless enums; rustc's debug-build
+# enum check aborts on them (release builds never had the check).
+[profile.dev.package.sciter-rs]
+debug-assertions = false

@@ -339,8 +339,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: cddc2e64f8fefce4f80db87b20bcda2dd019bed6
-      resolved-ref: cddc2e64f8fefce4f80db87b20bcda2dd019bed6
+      ref: 27d0a46fcff13153b46e0777fe92ff03a5834286
+      resolved-ref: 27d0a46fcff13153b46e0777fe92ff03a5834286
       url: "https://github.com/rustdesk-org/rustdesk_desktop_multi_window"
     source: git
     version: "0.1.0"
@@ -1659,10 +1659,11 @@ packages:
   xterm:
     dependency: "direct main"
     description:
-      name: xterm
-      sha256: "168dfedca77cba33fdb6f52e2cd001e9fde216e398e89335c19b524bb22da3a2"
-      url: "https://pub.dev"
-    source: hosted
+      path: "."
+      ref: "748de2261d03a402ff6d7b753cda22c136ef79b4"
+      resolved-ref: "748de2261d03a402ff6d7b753cda22c136ef79b4"
+      url: "https://github.com/rustdesk-org/xterm.dart"
+    source: git
     version: "4.0.0"
   yaml:
     dependency: transitive
