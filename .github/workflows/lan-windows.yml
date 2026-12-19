@@ -43,21 +43,33 @@ jobs:
         with:
           version: '15.0'
 
-      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+      - name: Check out Flutter 3.24.5
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          channel: stable
-          flutter-version: 3.24.5
-          architecture: x64
+          repository: flutter/flutter
+          ref: refs/tags/3.24.5
+          path: build/lan-flutter
+          persist-credentials: false
 
-      - name: Apply the repository's Flutter compatibility patch
+      - name: Prepare the pinned Flutter SDK
         shell: pwsh
         run: |
-          $root = Split-Path (Split-Path (Get-Command flutter).Source)
+          $root = Join-Path $env:GITHUB_WORKSPACE 'build/lan-flutter'
+          $flutter = Join-Path $root 'bin/flutter.bat'
+          if ((git -C $root rev-parse HEAD) -ne 'dec2ee5c1f98f8e84a7d5380c05eb8a3d0a81668') {
+            throw 'Unexpected Flutter 3.24.5 revision.'
+          }
+          if (-not (Test-Path -LiteralPath $flutter -PathType Leaf)) { throw "Missing $flutter" }
+          (Split-Path $flutter) >> $env:GITHUB_PATH
+          "FLUTTER_ROOT=$root" >> $env:GITHUB_ENV
           git -C $root apply "$env:GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           if ($LASTEXITCODE -ne 0) { throw 'Flutter patch failed.' }
-          flutter precache --windows
+          & $flutter precache --windows
           if ($LASTEXITCODE -ne 0) { throw 'Flutter engine setup failed.' }
           Invoke-WebRequest https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile "$env:RUNNER_TEMP/windows-engine.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP/windows-engine.zip" -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') {
+            throw 'Windows Flutter engine checksum mismatch.'
+          }
           Expand-Archive "$env:RUNNER_TEMP/windows-engine.zip" "$env:RUNNER_TEMP/windows-engine"
           Copy-Item "$env:RUNNER_TEMP/windows-engine/*" "$root/bin/cache/artifacts/engine/windows-x64-release/" -Recurse -Force
 

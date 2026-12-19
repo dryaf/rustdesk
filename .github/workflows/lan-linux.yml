@@ -1,6 +1,7 @@
 name: LAN Linux installers
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [lan-only]
