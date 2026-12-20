@@ -87,12 +87,10 @@ const INIT_ASYNC_JOB_STATUS: &str = " ";
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
 #[inline]
 pub fn get_id() -> String {
-    crate::lan::local_interfaces()
+    crate::lan::display_interfaces()
         .into_iter()
-        .map(|lan| lan.ip)
-        .filter(|ip| ip.is_ipv4())
-        .find(|ip| !ip.is_loopback() && crate::lan_only::is_lan_ip(*ip))
-        .map(|ip| ip.to_string())
+        .min_by_key(|lan| (lan.vpn, lan.ip.is_ipv6()))
+        .map(|lan| lan.ip.to_string())
         .unwrap_or_default()
 }
 
@@ -170,9 +168,6 @@ pub fn refresh_options() {
 
 #[inline]
 pub fn get_option<T: AsRef<str>>(key: T) -> String {
-    if key.as_ref() == "direct-server" {
-        return "Y".to_owned();
-    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         // The standalone server receives config updates over IPC but never syncs the UI cache.

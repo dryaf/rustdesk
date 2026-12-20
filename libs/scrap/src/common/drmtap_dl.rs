@@ -286,6 +286,22 @@ fn abi_accepted(major: c_int, minor: c_int, patch: c_int) -> bool {
         && (minor, patch) >= DRMTAP_MIN_MINOR_PATCH
 }
 
+// The service runs as root. Only the two system installation paths may supply a LAN library.
+pub fn lan_library_path() -> Option<&'static str> {
+    let exe = std::env::current_exe().ok()?;
+    lan_library_for(exe.to_str()?)
+}
+
+fn lan_library_for(exe: &str) -> Option<&'static str> {
+    match exe {
+        "/usr/local/lib/rustdesk-lan/rustdesk" => {
+            Some("/usr/local/lib/rustdesk-lan/lib/libdrmtap.so.0")
+        }
+        "/usr/lib/rustdesk-lan/rustdesk" => Some("/usr/lib/rustdesk-lan/lib/libdrmtap.so.0"),
+        _ => None,
+    }
+}
+
 impl DrmtapLib {
     fn load() -> Option<Self> {
         // Absolute path FIRST: the deb bundles the .so privately under /usr/lib/rustdesk and does NOT register that dir with ld.so.
@@ -298,7 +314,9 @@ impl DrmtapLib {
         // PipeWire-fallback case, not a reason to search.
         const DEV_ONLY: [&str; 2] = ["libdrmtap.so.0", "libdrmtap.so"];
         let is_root = unsafe { hbb_common::libc::geteuid() } == 0;
-        let candidates: Vec<&str> = if is_root {
+        let candidates: Vec<&str> = if let Some(path) = lan_library_path() {
+            vec![path]
+        } else if is_root {
             vec![INSTALLED]
         } else {
             std::iter::once(INSTALLED).chain(DEV_ONLY).collect()
@@ -522,6 +540,22 @@ mod tests {
     use super::{
         abi_accepted, drmtap_packet, DRMTAP_ABI_MAJOR, DRMTAP_ABI_MINOR, DRMTAP_MIN_MINOR_PATCH,
     };
+
+    #[test]
+    fn lan_capture_uses_only_the_installed_bundles() {
+        for prefix in ["/usr/local", "/usr"] {
+            let dir = format!("{prefix}/lib/rustdesk-lan");
+            let lib = format!("{dir}/lib/libdrmtap.so.0");
+            assert_eq!(
+                super::lan_library_for(&format!("{dir}/rustdesk")),
+                Some(lib.as_str())
+            );
+        }
+        assert_eq!(
+            super::lan_library_for("/tmp/lib/rustdesk-lan/rustdesk"),
+            None
+        );
+    }
 
     #[test]
     fn abi_gate_accepts_the_floor_and_later_patches_of_the_same_minor() {

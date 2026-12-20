@@ -6,6 +6,12 @@ on:
   push:
     branches: [lan-only]
     paths:
+      - 'src/**'
+      - 'libs/**'
+      - 'flutter/**'
+      - 'Cargo.*'
+      - build.rs
+      - build.py
       - .github/workflows/lan-macos.yml
       - .github/scripts/package-lan-macos.sh
       - build-lan-macos.sh
@@ -140,11 +146,11 @@ jobs:
         run: ./build-lan-macos.sh --release
 
       - name: Run Rust LAN regression tests
-        run: cargo test --locked --release --lib --features flutter lan_ -- --test-threads=1
+        run: cargo test --locked --release --lib --features flutter -- --test-threads=1
 
       - name: Run Flutter LAN policy tests
         working-directory: flutter
-        run: flutter test --no-pub test/lan_network_policy_test.dart
+        run: flutter test --no-pub
 
       - name: Verify and package the macOS app
         timeout-minutes: 5

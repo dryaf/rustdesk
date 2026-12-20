@@ -1183,7 +1183,8 @@ void msgBox(SessionID sessionId, String type, String title, String text,
     VoidCallback? onSubmit,
     int? submitTimeout}) {
   dialogManager.dismissAll();
-  if (type.contains('insecure-connection')) {
+  final verifyHost = type == 'lan-fingerprint';
+  if (verifyHost || type.contains('insecure-connection')) {
     Future<void> closeSession() async {
       await bind.sessionSetCommon(
         sessionId: sessionId,
@@ -1198,8 +1199,8 @@ void msgBox(SessionID sessionId, String type, String title, String text,
       unawaited(
         bind.sessionSetCommon(
           sessionId: sessionId,
-          key: 'continue-insecure-connection',
-          value: 'Y',
+          key: verifyHost ? 'lan-fingerprint' : 'continue-insecure-connection',
+          value: verifyHost ? text : 'Y',
         ),
       );
       dialogManager.dismissAll();
@@ -1208,7 +1209,14 @@ void msgBox(SessionID sessionId, String type, String title, String text,
     dialogManager.show(
       (setState, close, context) => CustomAlertDialog(
         title: null,
-        content: SelectionArea(child: msgboxContent(type, title, text)),
+        content: SelectionArea(
+          child: msgboxContent(
+              type,
+              verifyHost
+                  ? 'Continue only if this fingerprint matches the one on the host'
+                  : title,
+              text),
+        ),
         actions: [
           dialogButton(
             'Continue',

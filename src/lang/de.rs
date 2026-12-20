@@ -836,5 +836,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Remote terminal access requires an active desktop session", "Der Fernzugriff auf das Terminal erfordert eine aktive Desktop-Sitzung"),
         ("Allow direct connections over VPN", "Direkte Verbindungen über VPN erlauben"),
         ("allow-vpn-connections-tip", "Aktivieren Sie diese Option auf beiden Computern und geben Sie die private VPN-Adresse des Zielrechners ein. Damit sind ein- und ausgehende Verbindungen über alle unterstützten VPN-Schnittstellen möglich. Die LAN-Suche bleibt auf Ethernet und WLAN beschränkt."),
+        ("LAN mode", ""),
+        ("Client only", ""),
+        ("Host only", ""),
+        ("Client and host", ""),
+        ("LAN addresses", ""),
+        ("Continue only if this fingerprint matches the one on the host", ""),
+        ("Encrypted LAN connection required. Update RustDesk LAN on both devices.", ""),
     ].iter().cloned().collect();
 }

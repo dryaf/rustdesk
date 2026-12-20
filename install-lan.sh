@@ -193,6 +193,7 @@ EOF
 {
     printf '# RustDesk LAN installer\n'
     sed -e "s|/usr/bin/rustdesk|$app_path/rustdesk|" \
+        -e "s|/usr/share/rustdesk/rustdesk|$app_path/rustdesk|" \
         -e 's|^ExecStop=pkill |ExecStop=/usr/bin/pkill |' "$repo_root/res/rustdesk.service"
 } | "${as_root[@]}" tee "$service" >/dev/null
 "${as_root[@]}" chmod 644 "$service"

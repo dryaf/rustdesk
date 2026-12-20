@@ -4,31 +4,43 @@
 Connect directly to another computer on your local network using its private IP
 address. This fork does not use RustDesk ID servers, relay servers, or cloud accounts.
 
-Download the LAN-only builds from this fork:
+**Upgrade both computers together.** Use matching builds of `v1.5.5-lan.4`
+from [LAN releases](https://github.com/dryaf/rustdesk/releases) when available,
+or build this source on both devices. Earlier LAN builds and upstream RustDesk
+cannot connect using this fork's encrypted LAN protocol.
 
-- [Linux x86_64](https://github.com/dryaf/rustdesk/releases/tag/v1.5.0-lan.1)
-- [Windows x86_64](https://github.com/dryaf/rustdesk/releases/tag/v1.5.0-lan.2)
-- [macOS — Apple Silicon and Intel](https://github.com/dryaf/rustdesk/releases/tag/v1.5.0-lan.3)
+1. Leave the Mac on **Client only**. On the PC, open **Settings → Security**,
+   unlock the settings and set **LAN mode** to **Host only** or **Client and host**.
+   Configure a password and run the host service. A running service by itself
+   no longer enables incoming access.
+2. On the PC, click the list icon beside **LAN IP** to see **LAN addresses** and
+   the host fingerprint. Enter the PC's address on the Mac.
+3. Before clicking **Continue** on the Mac, compare the entire fingerprint with
+   the PC's. The Mac remembers it for that address and port and refuses a changed
+   key. See [encrypted sessions](docs/LAN_ONLY.md#encrypted-sessions).
 
-Use these builds or build this source for both computers. Upstream RustDesk
-downloads do not contain the LAN-only changes.
-
-Start the host service, set a password, and connect from the other computer using
-the host's private IP (for example `192.168.1.20`). By default both computers
-must share a directly connected Ethernet or Wi-Fi subnet. Build this
-source on both machines for these restrictions. The linked 1.5.0 releases predate
-them. The default port is TCP **21118** and LAN discovery uses UDP **21119**.
-Allow these ports from your LAN in the host firewall. A custom port can be
-entered as `192.168.1.20:21118`.
+Use a directly connected Ethernet or Wi-Fi subnet. The default port is TCP
+**21118** and optional discovery uses UDP **21119**. Allow only the required
+ports from your LAN in the host firewall. You can enter a custom port as
+`192.168.1.20:22118`.
 
 To use WireGuard or another [supported VPN](docs/LAN_ONLY.md#optional-vpn-access),
 enable **Settings → Security → Allow direct connections over VPN** on both
 computers. Connect to the host's private VPN IP. Discovery stays on the LAN.
 
-For unattended access, set a permanent password on the host. In **Settings →
-Security**, clear **Only allow connection if RustDesk window is open** if you
-want to connect while its main window is closed. **Deny LAN discovery** disables
-scans and replies. You can still enter the host's address directly.
+For unattended access, open **Settings → Security → Unlock Security Settings**
+on the host. Under **Password**, select **Accept sessions via password**, set a
+permanent password and leave **Only allow connection if RustDesk window is open**
+unchecked. Upgrades keep your previous choice.
+
+On supported Wayland hosts, the installed Linux LAN service uses DRM screen
+capture by default. With one active monitor, you can connect and control it
+without approving a screen picker on the PC. See
+[Linux unattended access](docs/LAN_ONLY.md#linux-unattended-access) for
+permissions and hardware limitations.
+
+**Deny LAN discovery** disables scans and replies. You can still enter the
+host's address directly.
 
 ID servers, relays, NAT/STUN/WebRTC negotiation, HTTP services, account sync,
 automatic updates, downloads, Telegram, and remote avatars are removed or
@@ -62,7 +74,7 @@ After the Linux release build, run `./install-lan.sh` from your desktop terminal
 It installs the bundle under `/usr/local/lib/rustdesk-lan`, adds the
 `rustdesk-lan` command and a **RustDesk LAN** app-menu entry, and pins it to the
 GNOME/Ubuntu dock. It also installs the systemd unit required by **Run service**;
-click that button in the app to start hosting and enable the service at boot.
+click that button to run the service and enable it at boot. Set the LAN mode separately.
 It asks for sudo when copying system files. See
 [Linux installation](docs/LAN_ONLY.md#installing-on-ubuntu) for options.
 

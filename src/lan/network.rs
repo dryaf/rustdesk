@@ -87,6 +87,13 @@ pub(crate) fn local_interfaces() -> Vec<LanInterface> {
     interfaces(false)
 }
 
+pub(crate) fn display_interfaces() -> Vec<LanInterface> {
+    interfaces(crate::ui_interface::get_option(OPTION_ALLOW_VPN_CONNECTIONS) == "Y")
+        .into_iter()
+        .filter(|lan| !lan.ip.is_loopback())
+        .collect()
+}
+
 pub(crate) fn host_interfaces() -> Vec<LanInterface> {
     interfaces(hbb_common::config::Config::get_bool_option(
         OPTION_ALLOW_VPN_CONNECTIONS,
@@ -224,17 +231,8 @@ fn canonical_peer(peer: SocketAddr) -> SocketAddr {
 
 pub(crate) async fn connect(peer: SocketAddr) -> Result<TcpStream> {
     let mut peer = canonical_peer(peer);
-    let lan = spawn_blocking(local_interfaces)
-        .await?
-        .into_iter()
-        .filter(|lan| lan.allows(peer))
-        .max_by_key(|lan| lan.prefix)
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::PermissionDenied,
-                "LAN-only: no directly connected Ethernet or Wi-Fi subnet matches this address",
-            )
-        })?;
+    let interfaces = spawn_blocking(local_interfaces).await?;
+    let lan = crate::lan_only::select_interface(&interfaces, peer)?;
     if let SocketAddr::V6(v6) = &mut peer {
         if v6.ip().segments()[0] & 0xffc0 == 0xfe80 {
             v6.set_scope_id(lan.index);

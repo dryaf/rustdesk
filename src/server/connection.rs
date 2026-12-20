@@ -1467,7 +1467,6 @@ impl Connection<'_> {
         let mut last_recv_time = Instant::now();
         if let Some(mut forward) = self.port_forward_socket.take() {
             log::info!("Running port forwarding loop");
-            self.stream.set_raw();
             let mut hbbs_rx = crate::hbbs_http::sync::signal_receiver();
             loop {
                 tokio::select! {
@@ -1493,7 +1492,7 @@ impl Connection<'_> {
                     res = forward.next() => {
                         if let Some(res) = res {
                             last_recv_time = Instant::now();
-                            self.stream.send_bytes(res?.into()).await?;
+                            crate::lan::secure::send_forward(self.stream, &res?).await?;
                         } else {
                             bail!("Forward reset by the peer");
                         }
@@ -1501,12 +1500,16 @@ impl Connection<'_> {
                     res = self.stream.next() => {
                         if let Some(res) = res {
                             last_recv_time = Instant::now();
-                            timeout(SEND_TIMEOUT_OTHER, forward.send(res?)).await??;
+                            let data = crate::lan::secure::forward_data(res?)?;
+                            timeout(SEND_TIMEOUT_OTHER, forward.send(data)).await??;
                         } else {
                             bail!("Stream reset by the peer");
                         }
                     },
                     _ = self.timer.tick() => {
+                        if !crate::lan::hosting_enabled() {
+                            bail!("LAN hosting stopped");
+                        }
                         if last_recv_time.elapsed() >= H1 {
                             bail!("Timeout");
                         }
@@ -1917,7 +1920,7 @@ impl Connection<'_> {
             pf.port = 3389;
             is_rdp = true;
         }
-        if pf.host.is_empty() {
+        if pf.host.is_empty() || pf.host.eq_ignore_ascii_case("localhost") {
             pf.host = "127.0.0.1".to_owned();
         }
         (format!("{}:{}", pf.host, pf.port), is_rdp)
@@ -1986,6 +1989,10 @@ impl Connection<'_> {
     async fn send_logon_response_and_keep_alive(&mut self) -> bool {
         if self.authorized {
             return true;
+        }
+        if !crate::lan::hosting_enabled() {
+            self.send_login_error_before_close("Connection not allowed").await;
+            return false;
         }
         if self.require_2fa.is_some() && !self.is_recent_session(true) && !self.from_switch {
             self.require_2fa.as_ref().map(|totp| {
@@ -3329,50 +3336,9 @@ impl Connection<'_> {
                     self.network_delay = new_delay;
                 }
             }
-        } else if let Some(message::Union::SwitchSidesResponse(_s)) = msg.union {
-            #[cfg(feature = "flutter")]
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            if let Some(lr) = _s.lr.clone().take() {
-                SWITCH_SIDES_UUID
-                    .lock()
-                    .unwrap()
-                    .retain(|_, v| v.0.elapsed() < SWITCH_SIDES_UUID_TTL);
-                let uuid_old = SWITCH_SIDES_UUID.lock().unwrap().remove(&lr.my_id);
-                if let Ok(uuid) = uuid::Uuid::from_slice(_s.uuid.to_vec().as_ref()) {
-                    if let Some((_instant, uuid_old)) = uuid_old {
-                        if uuid == uuid_old {
-                            if lr.union.is_some() {
-                                log::warn!(
-                                    "Rejected switch sides response for non-remote-desktop session; closing connection"
-                                );
-                                self.send_login_error_before_close("Connection not allowed")
-                                    .await;
-                                return false;
-                            }
-                            self.reset_session_scope_for_login();
-                            self.handle_login_request_without_validation(&lr).await;
-                            // Switching sides authorizes without a password, so it must not bypass
-                            // the whitelist, which can be a locked policy pushed by the server.
-                            if !self.check_id_whitelist().await {
-                                return false;
-                            }
-                            self.from_switch = true;
-                            self.trusted_device = None;
-                            self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::SwitchSides);
-                            if !self.send_logon_response_and_keep_alive().await {
-                                return false;
-                            }
-                            self.try_start_cm(
-                                lr.my_id.clone(),
-                                lr.my_name.clone(),
-                                self.authorized,
-                            );
-                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                            self.try_start_cm_ipc();
-                        }
-                    }
-                }
-            }
+        } else if let Some(message::Union::SwitchSidesResponse(_)) = msg.union {
+            self.send_login_error_before_close("Connection not allowed").await;
+            return false;
         } else if self.authorized {
             if self.port_forward_socket.is_some() {
                 return true;
@@ -4190,23 +4156,8 @@ impl Connection<'_> {
                     }
                     #[cfg(feature = "flutter")]
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                    Some(misc::Union::SwitchSidesRequest(s)) => {
-                        if let Ok(uuid) = uuid::Uuid::from_slice(&s.uuid.to_vec()[..]) {
-                            if crate::server::insert_pending_switch_sides_uuid(
-                                self.lr.my_id.clone(),
-                                uuid.clone(),
-                            ) {
-                                crate::run_me(vec![
-                                    "--connect",
-                                    &self.lr.my_id,
-                                    "--switch_uuid",
-                                    uuid.to_string().as_ref(),
-                                ])
-                                .ok();
-                            }
-                            self.on_close("switch sides", false).await;
-                            return false;
-                        }
+                    Some(misc::Union::SwitchSidesRequest(_)) => {
+                        log::trace!("Switch sides is unavailable for LAN sessions");
                     }
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(misc::Union::ChangeResolution(r)) => {
@@ -7607,6 +7558,19 @@ mod test {
         assert_eq!(message.misc().close_reason(), reason);
         drop(controller);
         sender.await.unwrap();
+    }
+
+    #[test]
+    fn lan_default_forward_target_is_loopback() {
+        let mut target = PortForward {
+            host: "localhost".into(),
+            port: 8080,
+            ..Default::default()
+        };
+        assert_eq!(
+            Connection::normalize_port_forward_target(&mut target),
+            ("127.0.0.1:8080".into(), false)
+        );
     }
 
     #[test]

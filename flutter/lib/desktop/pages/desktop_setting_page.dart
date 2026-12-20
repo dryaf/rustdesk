@@ -1374,6 +1374,10 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
             // if (usePassword)
             //   hide_cm(!locked).marginOnly(left: _kContentHSubMargin - 6),
             if (usePassword) radios[2],
+            if (bind.mainIsInstalled())
+              _OptionCheckBox(context, 'allow-only-conn-window-open-tip',
+                  'allow-only-conn-window-open',
+                  enabled: !locked),
           ]);
         })));
   }
@@ -1381,6 +1385,7 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
   Widget more(BuildContext context) {
     bool enabled = !locked;
     return _Card(title: 'Security', children: [
+      ...directIp(context),
       shareRdp(context, enabled),
       _OptionCheckBox(context, 'Deny LAN discovery', 'enable-lan-discovery',
           reverse: true, enabled: enabled),
@@ -1391,17 +1396,12 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
         enabled: enabled,
         trailing: const InfoTooltipIcon(tipKey: 'allow-vpn-connections-tip'),
       ),
-      ...directIp(context),
       whitelist(),
       idWhitelist(),
       ...autoDisconnect(context),
       _OptionCheckBox(context, 'keep-awake-during-incoming-sessions-label',
           kOptionKeepAwakeDuringIncomingSessions,
           reverse: false, enabled: enabled),
-      if (bind.mainIsInstalled())
-        _OptionCheckBox(context, 'allow-only-conn-window-open-tip',
-            'allow-only-conn-window-open',
-            reverse: false, enabled: enabled),
       if (bind.mainIsInstalled() && !isUnlockPinDisabled()) unlockPin()
     ]);
   }
@@ -1435,16 +1435,41 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
 
   List<Widget> directIp(BuildContext context) {
     TextEditingController controller = TextEditingController();
-    update(bool v) => setState(() {});
+    const modes = {
+      'client': 'Client only',
+      'host': 'Host only',
+      'both': 'Client and host',
+    };
+    final savedMode = bind.mainGetOptionSync(key: kOptionLanMode);
+    final mode = modes.containsKey(savedMode) ? savedMode : 'client';
+    final canEdit = !locked && !isOptionFixed(kOptionLanMode);
     RxBool applyEnabled = false.obs;
     return [
-      _OptionCheckBox(context, 'Enable direct IP access', kOptionDirectServer,
-          update: update, enabled: false),
+      _SubLabeledWidget(
+        context,
+        'LAN mode',
+        DropdownButton<String>(
+          value: mode,
+          items: modes.entries
+              .map((e) => DropdownMenuItem(
+                    value: e.key,
+                    child: Text(translate(e.value)),
+                  ))
+              .toList(),
+          onChanged: !canEdit
+              ? null
+              : (value) async {
+                  if (value == null) return;
+                  await bind.mainSetOption(key: kOptionLanMode, value: value);
+                  if (mounted) setState(() {});
+                },
+        ),
+        enabled: canEdit,
+      ),
       () {
         // Simple temp wrapper for PR check
         tmpWrapper() {
-          bool enabled = option2bool(kOptionDirectServer,
-              bind.mainGetOptionSync(key: kOptionDirectServer));
+          final enabled = mode != 'client';
           if (!enabled) applyEnabled.value = false;
           controller.text =
               bind.mainGetOptionSync(key: kOptionDirectAccessPort);
@@ -2869,7 +2894,10 @@ class _WaylandCardState extends State<WaylandCard> {
               bind.mainGetCommonSync(key: 'is-drm-capture-supported') ==
                   'true') ...[
             _OptionCheckBox(
-                context, 'Use DRM screen capture', kOptionAllowDrmCapture),
+                context, 'Use DRM screen capture', kOptionAllowDrmCapture,
+                // Clearing an allow-* option would restore the LAN default (on).
+                optSetter: (key, value) =>
+                    bind.mainSetOption(key: key, value: value ? 'Y' : 'N')),
             Align(
               alignment: Alignment.topLeft,
               child: Text(translate('drm-capture-tip')),

@@ -70,6 +70,7 @@ if "$setup"; then
             libxrandr-dev libxtst-dev libxi-dev libx11-xcb-dev libxcb-randr0-dev
             libxcb-shape0-dev libxcb-xfixes0-dev libpulse-dev libpam0g-dev libdbus-1-dev
             libgbm-dev libwayland-dev wayland-protocols libxkbcommon-dev
+            python3 meson libdrm-dev libegl-dev libgles-dev
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
             libvpx-dev libopus-dev libaom-dev libyuv-dev)
         if [[ "$(id -u)" == 0 ]]; then
@@ -118,10 +119,12 @@ case "$platform:$rust_host" in
 esac
 
 if [[ "$platform" == linux ]]; then
+    need python3
+    need meson
     need ninja
     ninja --version >/dev/null || die "Broken Ninja launcher on PATH. Run ./build-lan.sh --setup or fix PATH."
     for package in gtk+-3.0 libpulse dbus-1 xfixes xrandr xtst xi \
-        xcb-randr xcb-shape xcb-xfixes wayland-client xkbcommon gbm vpx opus aom; do
+        xcb-randr xcb-shape xcb-xfixes wayland-client xkbcommon gbm vpx opus aom libdrm egl glesv2; do
         pkg-config --exists "$package" || die "Missing development package: $package. On Debian/Ubuntu run ./build-lan.sh --setup; otherwise see docs/LAN_ONLY.md."
     done
     # Some distributions ship libyuv headers and libraries without a .pc file.
@@ -141,7 +144,7 @@ EOF
     fi
     # Older libwebm headers omit this include; newer C++ compilers require it.
     export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-include cstdint"
-    features=flutter,linux-pkg-config
+    features=flutter,linux-pkg-config,drm,drm-wake
 else
     for tool in xcodebuild xcrun pod codesign; do need "$tool"; done
     xcodebuild -version >/dev/null
@@ -188,6 +191,12 @@ if [[ "$platform" == linux ]]; then
     (cd flutter && flutter build linux "--$mode" --no-pub)
     bundle="$repo_root/flutter/build/linux/$flutter_arch/$mode/bundle"
     [[ -x "$bundle/rustdesk" && -f "$bundle/lib/librustdesk.so" ]] || die "Incomplete Linux bundle: $bundle"
+    python3 -B - "$bundle" <<'PY'
+import build, pathlib, shutil, sys
+so = build.build_libdrmtap_so()
+build.assert_so_satisfies_the_runtime_abi_gate(so)
+shutil.copyfile(so, pathlib.Path(sys.argv[1]) / 'lib/libdrmtap.so.0')
+PY
     printf '\nBuilt: %s\nRun: %s/rustdesk\nKeep the entire bundle directory together.\n' "$bundle" "$bundle"
 else
     # The Xcode project embeds target/release/liblibrustdesk.dylib in every mode.

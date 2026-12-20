@@ -231,8 +231,8 @@ impl Client {
         peer: &str,
         _key: &str,
         _token: &str,
-        conn_type: ConnType,
-        interface: impl Interface,
+        _conn_type: ConnType,
+        _interface: impl Interface,
     ) -> ResultType<(
         (
             Stream,
@@ -244,15 +244,16 @@ impl Client {
         (i32, String),
         bool,
     )> {
-        if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
+        if !crate::lan::can_control() {
             bail!("Incoming only mode");
         }
         let addr = crate::lan_only::peer_addr(peer, (RELAY_PORT + 1) as u16)?;
         let socket = timeout(CONNECT_TIMEOUT, crate::lan::connect_peer(addr)).await??;
         socket.set_nodelay(true)?;
         let local_addr = socket.local_addr()?;
-        let stream = Stream::from(socket, local_addr);
-        Ok(((stream, true, None, None, "TCP"), (0, String::new()), false))
+        let mut stream = Stream::from(socket, local_addr);
+        let pk = timeout(CONNECT_TIMEOUT, crate::lan::secure::connect(&mut stream)).await??;
+        Ok(((stream, true, Some(pk), None, "TCP"), (0, String::new()), false))
     }
 
     async fn secure_connection(
@@ -3101,48 +3102,6 @@ pub fn handle_login_error(
     }
 }
 
-// "Switch sides" requires the incoming-only client to connect back to its
-// controlling peer; verify the local pending uuid before opening the connection.
-#[cfg(feature = "flutter")]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-async fn is_switch_sides_back(conn_type: ConnType, interface: &impl Interface) -> bool {
-    if conn_type != ConnType::DEFAULT_CONN {
-        return false;
-    }
-    let (id, uuid) = {
-        let lch = interface.get_lch();
-        let lc = lch.read().unwrap();
-        let Some(uuid) = lc.switch_uuid.as_deref() else {
-            return false;
-        };
-        let Ok(uuid) = Uuid::parse_str(uuid) else {
-            return false;
-        };
-        (lc.id.clone(), uuid)
-    };
-    if !request_local_switch_sides_uuid(
-        &id,
-        &uuid,
-        crate::ipc::SwitchSidesUuidAction::Check,
-    )
-    .await
-    {
-        return false;
-    }
-    let lch = interface.get_lch();
-    let lc = lch.read().unwrap();
-    let current_uuid = lc
-        .switch_uuid
-        .as_deref()
-        .and_then(|value| Uuid::parse_str(value).ok());
-    lc.id == id && current_uuid.as_ref() == Some(&uuid)
-}
-
-#[cfg(not(all(feature = "flutter", not(any(target_os = "android", target_os = "ios")))))]
-async fn is_switch_sides_back(_conn_type: ConnType, _interface: &impl Interface) -> bool {
-    false
-}
-
 #[cfg(feature = "flutter")]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn request_local_switch_sides_uuid(
@@ -3605,30 +3564,39 @@ pub enum Data {
     NewVoiceCall,
     CloseVoiceCall,
     ContinueInsecureConnection,
+    ConfirmLanHost(String),
     ResetDecoder(Option<usize>),
     RenameFile((i32, String, String, bool)),
     TakeScreenshot((i32, String)),
 }
 
-pub async fn confirm_insecure_connection(
+pub async fn confirm_lan_host(
     interface: &impl Interface,
     receiver: &mut UnboundedReceiver<Data>,
-) -> bool {
-    interface.msgbox(
-        "insecure-connection-nocancel-hasclose",
-        "Insecure Connection",
-        "conn-e2ee-unavailable-tip",
-        "",
-    );
+    public: Option<&[u8]>,
+) -> ResultType<bool> {
+    let public = public.ok_or_else(|| anyhow!("Missing LAN host identity"))?;
+    let addr = crate::lan_only::peer_addr(&interface.get_id(), (RELAY_PORT + 1) as u16)?;
+    let fingerprint = crate::common::pk_to_fingerprint(public.to_vec());
+    let check = |save| {
+        let fingerprint = fingerprint.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::lan::secure::check_pin(&Config::path("lan-hosts"), addr, &fingerprint, save)
+        })
+    };
+    if check(false).await?? {
+        return Ok(true);
+    }
+    interface.msgbox("lan-fingerprint", "Fingerprint", &fingerprint, "");
     while let Some(data) = receiver.recv().await {
         match data {
-            Data::ContinueInsecureConnection => return true,
-            Data::RejectInsecureConnection => return false,
-            Data::Close => return false,
+            // Multiple port mappings share a dialog. Only trust the key actually shown.
+            Data::ConfirmLanHost(value) if value == fingerprint => return check(true).await?,
+            Data::ConfirmLanHost(_) | Data::RejectInsecureConnection | Data::Close => break,
             _ => {}
         }
     }
-    false
+    Ok(false)
 }
 
 /// Keycode for key events.

@@ -1,4 +1,5 @@
 use crate::lan_only::LanInterface;
+use base::config::keys::OPTION_LAN_MODE;
 #[cfg(not(target_os = "ios"))]
 use hbb_common::whoami;
 use hbb_common::{
@@ -24,8 +25,34 @@ use std::{
 
 mod discovery;
 mod network;
+pub(crate) mod secure;
 
-pub(crate) use network::{connect, connect_peer, host_interfaces, local_interfaces};
+pub(crate) use network::{
+    connect, connect_peer, display_interfaces, host_interfaces, local_interfaces,
+};
+
+pub(crate) fn hosting_enabled() -> bool {
+    !config::is_outgoing_only()
+        && crate::lan_only::hosts(&Config::get_option(OPTION_LAN_MODE))
+        && !Config::get_bool_option("stop-service")
+}
+
+pub(crate) fn can_control() -> bool {
+    !config::is_incoming_only() && crate::ui_interface::get_option(OPTION_LAN_MODE) != "host"
+}
+
+pub(crate) fn addresses() -> String {
+    let port = crate::ui_interface::get_option("direct-access-port")
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)
+        .unwrap_or((RENDEZVOUS_PORT + 2) as u16);
+    display_interfaces()
+        .into_iter()
+        .map(|lan| format!("{}   {}", lan.name, SocketAddr::new(lan.ip, port)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 type Message = RendezvousMessage;
 
@@ -39,13 +66,12 @@ fn lan_interface_enumeration_includes_loopback() {
 
 fn discovery_enabled() -> bool {
     let key = base::config::keys::OPTION_ENABLE_LAN_DISCOVERY;
-    config::option2bool(key, &crate::ui_interface::get_option(key))
+    can_control() && config::option2bool(key, &crate::ui_interface::get_option(key))
 }
 
 #[cfg(not(target_os = "ios"))]
 fn can_respond() -> bool {
-    Config::get_bool_option(base::config::keys::OPTION_ENABLE_LAN_DISCOVERY)
-        && !Config::get_bool_option("stop-service")
+    hosting_enabled() && Config::get_bool_option(base::config::keys::OPTION_ENABLE_LAN_DISCOVERY)
 }
 
 #[cfg(not(target_os = "ios"))]
@@ -159,6 +185,9 @@ pub async fn discover() -> ResultType<()> {
 }
 
 pub fn send_wol(id: String) {
+    if !can_control() {
+        return;
+    }
     let peers = config::LanPeers::load();
     let Some(peer) = peers.peers.iter().find(|peer| peer.id == id) else {
         return;

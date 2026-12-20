@@ -5,7 +5,7 @@ use crate::{
 use base::config::keys::OPTION_ALLOW_VPN_CONNECTIONS;
 use hbb_common::{
     allow_err,
-    config::{self, option2bool, Config, RENDEZVOUS_PORT},
+    config::{self, Config, RENDEZVOUS_PORT},
     futures::future::select_all,
     log, tokio,
 };
@@ -66,7 +66,7 @@ async fn direct_server(server: ServerPtr) {
         tokio::select! {
             biased;
             _ = refresh.tick() => {
-                if option2bool("stop-service", &Config::get_option("stop-service")) {
+                if !crate::lan::hosting_enabled() {
                     listeners.clear();
                     LISTENING.store(false, std::sync::atomic::Ordering::Relaxed);
                     server.write().unwrap().close_connections();
@@ -116,23 +116,24 @@ async fn direct_server(server: ServerPtr) {
                 };
                 let lan = &listeners[index].0;
                 let allow_vpn = lan.vpn && Config::get_bool_option(OPTION_ALLOW_VPN_CONNECTIONS);
-                if !lan.allows_session(addr, allow_vpn) {
+                if !crate::lan::hosting_enabled() || !lan.allows_session(addr, allow_vpn) {
                     continue;
                 }
                 allow_err!(stream.set_nodelay(true));
                 let local_addr = lan.local_addr(port);
                 let server = server.clone();
                 tokio::spawn(async move {
-                    allow_err!(
-                        crate::server::create_tcp_connection(
-                            server,
-                            hbb_common::Stream::from(stream, local_addr),
-                            addr,
-                            false,
-                            ConnectionMeta::default(), // Direct connections don't have server-side user context.
-                        )
-                        .await
-                    );
+                    if let Err(err) = crate::server::create_tcp_connection(
+                        server,
+                        hbb_common::Stream::from(stream, local_addr),
+                        addr,
+                        true,
+                        ConnectionMeta::default(),
+                    )
+                    .await
+                    {
+                        log::trace!("LAN connection ended: {err}");
+                    }
                 });
             }
         }

@@ -18,6 +18,9 @@ stage=$(mktemp -d "$release/.package.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 
 test "$("$bundle/rustdesk" --version)" = "$version"
+test -s "$bundle/lib/libdrmtap.so.0"
+grep -qF enable-drm-display-wake "$bundle/lib/librustdesk.so"
+grep -qF /usr/local/lib/rustdesk-lan/lib/libdrmtap.so.0 "$bundle/lib/librustdesk.so"
 mkdir "$stage/$name"
 cp -a --parents "$bundle" res/icon.png res/rustdesk.service install-lan.sh LICENCE "$stage/$name/"
 tar -C "$stage" -czf "$stage/$name.tar.gz" "$name"
@@ -32,7 +35,7 @@ mv install/usr/local/share/applications/*.desktop "$root/usr/share/applications/
 cp "$name/LICENCE" "$root/usr/share/doc/rustdesk-lan/copyright"
 ln -sfn /usr/lib/rustdesk-lan/rustdesk "$root/usr/bin/rustdesk-lan"
 sed -i 's|/usr/local/|/usr/|g' "$root"/usr/share/applications/*.desktop
-sed -e 's|/usr/local/|/usr/|g' -e 's|/usr/share/rustdesk/|/usr/lib/rustdesk-lan/|g' \
+sed 's|/usr/local/|/usr/|g' \
     install/etc/systemd/system/rustdesk.service > "$root/usr/lib/systemd/system/rustdesk.service"
 
 cat > debian/control <<'EOF'
@@ -51,9 +54,9 @@ Description: Direct remote desktop for local networks
  Desktop client and optional host service with opt-in private VPN access.
 EOF
 cat > debian/changelog <<EOF
-rustdesk-lan ($version${DEB_VERSION_SUFFIX:--1}) unstable; urgency=medium
+rustdesk-lan ($version${DEB_VERSION_SUFFIX:--2}) unstable; urgency=medium
 
-  * Package RustDesk LAN for Linux.
+  * Require encrypted sessions and enable unattended capture on supported Linux hosts.
 
  -- RustDesk LAN contributors <noreply@github.com>  $(date -R)
 EOF
@@ -96,7 +99,10 @@ deb="rustdesk-lan_$(dpkg-parsechangelog -SVersion)_$(dpkg --print-architecture).
 dpkg-deb --build --root-owner-group "$root" "$deb"
 dpkg-deb -x "$deb" verify
 test "$(verify/usr/lib/rustdesk-lan/rustdesk --version)" = "$version"
+test -s verify/usr/lib/rustdesk-lan/lib/libdrmtap.so.0
+grep -qF /usr/lib/rustdesk-lan/lib/libdrmtap.so.0 verify/usr/lib/rustdesk-lan/lib/librustdesk.so
 grep -qx 'ExecStart=/usr/lib/rustdesk-lan/rustdesk --service' verify/usr/lib/systemd/system/rustdesk.service
+grep -qx 'ExecStopPost=-/usr/lib/rustdesk-lan/rustdesk --repair-privacy-mode' verify/usr/lib/systemd/system/rustdesk.service
 sha256sum "$deb" > "$deb.sha256"
 sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
 mv "$deb" "$deb.sha256" "$name.tar.gz" "$name.tar.gz.sha256" "$release/"

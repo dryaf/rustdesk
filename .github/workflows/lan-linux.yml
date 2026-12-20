@@ -6,8 +6,15 @@ on:
   push:
     branches: [lan-only]
     paths:
+      - 'src/**'
+      - 'libs/**'
+      - 'flutter/**'
+      - 'Cargo.*'
+      - build.rs
+      - build.py
       - .github/workflows/lan-linux.yml
       - .github/scripts/package-lan-linux.sh
+      - .github/scripts/test-lan-installer.sh
       - build-lan.sh
       - install-lan.sh
       - res/rustdesk.service
@@ -39,8 +46,9 @@ jobs:
           sudo apt-get install -y debhelper libayatana-appindicator3-dev libasound2-dev libunwind-dev libva-dev
           ./build-lan.sh --setup <<< y
           ./build-lan.sh --release
-          cargo test --locked --release --lib --features flutter,linux-pkg-config lan_ -- --test-threads=1
-          (cd flutter && ../build/lan-tools/flutter/bin/flutter test --no-pub test/lan_network_policy_test.dart)
+          cargo test --locked --release --lib -p rustdesk -p scrap --features flutter,linux-pkg-config,drm,drm-wake -- --test-threads=1 --skip platform::tests::
+          bash .github/scripts/test-lan-installer.sh
+          (cd flutter && ../build/lan-tools/flutter/bin/flutter test --no-pub)
       - name: Build and verify the Debian package and upgrade archive
         run: bash .github/scripts/package-lan-linux.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

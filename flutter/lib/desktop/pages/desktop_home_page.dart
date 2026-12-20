@@ -185,6 +185,37 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
+  Future<void> showLanDetails() async {
+    final addresses = await bind.mainGetCommon(key: 'lan-addresses');
+    final fingerprint = await bind.mainGetFingerprint();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(translate('LAN addresses')),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SelectableText(addresses.isEmpty ? '—' : addresses),
+              const SizedBox(height: 16),
+              Text(translate('Fingerprint'),
+                  style: Theme.of(context).textTheme.titleMedium),
+              SelectableText(fingerprint.isEmpty ? '—' : fingerprint),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(translate('Close')),
+          ),
+        ],
+      ),
+    );
+  }
+
   buildIDBoard(BuildContext context) {
     final model = gFFI.serverModel;
     return Container(
@@ -220,6 +251,15 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                                   ?.color
                                   ?.withOpacity(0.5)),
                         ).marginOnly(top: 5),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: translate('LAN addresses'),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 32, height: 25),
+                          icon: const Icon(Icons.list, size: 20),
+                          onPressed: showLanDetails,
+                        ),
                         buildPopupMenu(context)
                       ],
                     ),

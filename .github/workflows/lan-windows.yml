@@ -6,9 +6,14 @@ on:
   push:
     branches: [lan-only]
     paths:
+      - 'src/**'
+      - 'libs/**'
+      - 'flutter/**'
+      - 'Cargo.*'
+      - build.rs
+      - build.py
       - .github/workflows/lan-windows.yml
       - build-lan-windows.ps1
-      - src/platform/windows/lan.rs
 
 permissions:
   contents: read

@@ -1478,6 +1478,14 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 }
 
 pub fn load_custom_client() {
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    if scrap::drmtap_dl::lan_library_path().is_some() {
+        config::DEFAULT_SETTINGS
+            .write()
+            .unwrap()
+            .entry(keys::OPTION_ALLOW_DRM_CAPTURE.to_owned())
+            .or_insert_with(|| "Y".to_owned());
+    }
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());
@@ -1672,7 +1680,7 @@ pub fn get_builtin_option(key: &str) -> String {
         key,
         "hide-network-settings" | "hide-server-settings" | "hide-proxy-settings"
             | "hide-websocket-settings" | "hide-help-cards" | "hide-powered-by-me"
-            | "disable-change-id"
+            | "disable-change-id" | keys::OPTION_HIDE_TOOLBAR_SWITCH_SIDES
     ) {
         return "Y".to_owned();
     }

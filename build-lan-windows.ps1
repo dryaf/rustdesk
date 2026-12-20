@@ -22,11 +22,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Virtual display library build failed.' }
     cargo build --locked --release --lib --features flutter
     if ($LASTEXITCODE -ne 0) { throw 'Rust library build failed.' }
-    cargo test --locked --release --lib --features flutter lan_ -- --test-threads=1
+    cargo test --locked --release --lib --features flutter -- --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'LAN regression tests failed.' }
     Push-Location flutter
     try {
-        flutter test --no-pub test/lan_network_policy_test.dart
+        flutter test --no-pub
         if ($LASTEXITCODE -ne 0) { throw 'Flutter LAN policy tests failed.' }
         flutter build windows --release --no-pub
         if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows build failed.' }

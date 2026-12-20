@@ -1,9 +1,45 @@
 # LAN-only build
 
-The supported workflow is a Linux host and a macOS client, both built from this
-source. Start the Linux service, configure its password, and enter its private IP
-on the Mac. The default remote desktop port is TCP 21118; optional discovery uses
-UDP broadcast on port 21119. No rendezvous or relay server is needed.
+Build this source on both devices. On the Linux PC, unlock **Settings → Security**
+and select **LAN mode → Host only**. Use **Client and host** if you also want
+to initiate connections from the PC. Set a password and run the service. Leave
+the Mac on **Client only** and enter the PC's private IP. The default desktop
+port is TCP 21118 and discovery uses UDP broadcast on port 21119.
+
+## Encrypted sessions
+
+This version requires the encrypted LAN protocol before login. Upgrade both ends
+together. The LAN builds through `v1.5.5-lan.3` and upstream direct-IP clients
+cannot participate. There is no plaintext fallback. Earlier LAN hosts sent a
+password challenge immediately. A new controller rejects that challenge, and a
+new host sends an upgrade error to older controllers waiting for it.
+
+1. Click the list icon next to **LAN IP** on the PC. **LAN addresses** shows
+   interface names, addresses, ports and the service's signing key fingerprint.
+2. On the first connection to each address and port, compare the full fingerprint
+   shown on the Mac with the one on the PC. Disconnect if they differ. The
+   controller waits for this check before submitting even a saved password.
+3. After confirmation, the Mac saves the public fingerprint under `lan-hosts`
+   in RustDesk's local configuration directory. If the key changes, the connection
+   stops. Check for an IP reassignment or a reinstalled host. Verify the new
+   fingerprint independently on the PC before deleting the single file named
+   by the error and reconnecting.
+
+The host signs a fresh public key with its persistent Ed25519 identity. The
+controller seals a random session key to that public key. RustDesk's version 1
+transport derives separate keys for the two directions and uses libsodium
+secretbox for authenticated encryption of login, video, input, files and
+forwarded traffic. Password and approval policies still control access.
+Discovery broadcasts and replies remain unencrypted. **Deny LAN discovery**
+turns them off.
+
+**Client only** is the default even on upgrades. It disables incoming listeners
+and discovery replies. **Host only** blocks new outgoing sessions and active
+discovery. The corresponding `lan-mode` values under `[options]` in
+`RustDesk2.toml` are `client`, `host` and `both`. Use the UI when the service
+is running. Switch Sides is disabled because the LAN protocol cannot route
+a reverse connection by RustDesk ID. To reverse direction, configure the
+other device as a host and connect explicitly.
 
 ## Building
 
@@ -60,6 +96,7 @@ sudo apt-get install build-essential git curl unzip zip xz-utils clang libclang-
   libxrandr-dev libxtst-dev libxi-dev libx11-xcb-dev libxcb-randr0-dev \
   libxcb-shape0-dev libxcb-xfixes0-dev libpulse-dev \
   libpam0g-dev libdbus-1-dev libgbm-dev libwayland-dev wayland-protocols \
+  python3 meson libdrm-dev libegl-dev libgles-dev \
   libxkbcommon-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
   libvpx-dev libopus-dev libaom-dev libyuv-dev
 ./build-lan.sh linux
@@ -179,7 +216,7 @@ PKG. Move any existing copy installed by dragging the app to Applications
 aside first. The installer targets `/Applications/RustDesk.app`.
 These apps are signed ad hoc without Developer ID signing or notarization; macOS
 may require approval in Privacy & Security. A real Mac-to-Linux session still
-needs testing. Push a change to its workflow,
+needs testing. Push a source change or a change to its workflow,
 packaging script, or Bash build scripts on `lan-only` to trigger both builds.
 
 Regression surface for macOS CI: the workflow and packaging script are new files.
@@ -236,7 +273,7 @@ matches its X11 window class. The `/usr/local` app path also satisfies the app's
 existing installed-location check. Launch from the dock/app menu or run
 `rustdesk-lan`. The installer registers the systemd service using the installed
 LAN executable. It does not start or enable it. Click **Run service** in the app
-to start hosting and enable the service at boot, then configure your password.
+to enable the service at boot. Configure the password and LAN mode separately.
 Linux host installation requires systemd.
 
 If an earlier installation reports `Unit rustdesk.service does not exist`, close
@@ -262,6 +299,33 @@ Automatic pinning uses Ubuntu's system Python with PyGObject/GioUnix and GNOME
 Shell settings. If it fails, the files remain installed and the script prints
 instructions to retry or select **Add to Favorites** from the app menu. Actual
 system installation requires sudo authentication in your terminal.
+
+### Linux unattended access
+
+After upgrading, restart the service with `sudo systemctl restart rustdesk.service`
+if it was running. This disconnects existing sessions. Open the installed app
+and go to **Settings → Security → Unlock Security Settings**.
+
+- Choose **Host only** or **Client and host** under **LAN mode**.
+- Under **Password**, choose **Accept sessions via password** and **Use permanent
+  password**, then set a password if needed. Clear **Only allow connection if
+  RustDesk window is open**. This defaults to off, but upgrades preserve an
+  existing restriction.
+- Under **Permissions**, **Custom → Enable keyboard/mouse** allows control after
+  authentication. It is on by default. **Screen Share** remains view-only.
+- Under **Settings → General → Wayland**, **Use DRM screen capture** defaults to
+  on for the installed LAN builds. The service uses the active monitor directly
+  when there is only one. Turning this option off disconnects current sessions
+  and returns screen sharing to the Wayland portal.
+- When the compositor has turned off an idle display, the DRM service can try
+  to wake it using simulated input. This does not resume a suspended PC.
+  Set `enable-drm-display-wake = 'N'` in `[options]` to disable display wake.
+
+The Linux build bundles the version of `libdrmtap` pinned in `build.py`. If it
+cannot load, the DRM setting is hidden. If the graphics driver cannot supply
+frames, RustDesk can fall back to the Wayland portal, which may require approval
+at the PC. Running an unpacked build without the service can also show the
+prompt. X11 is an alternative where available.
 
 ## Installing on macOS
 
@@ -294,8 +358,8 @@ Options:
 VPN access is off by default. Connect both computers to your VPN first. On each
 computer open **Settings → Security**, unlock the settings if needed, and select
 **Allow direct connections over VPN**. Enter the host's private tunnel address
-manually, for example `10.8.0.2:21118`. The LAN address on the home page and the
-discovery list still refer to local Ethernet and Wi-Fi networks.
+manually, for example `10.8.0.2:21118`. **LAN addresses** includes supported
+tunnels when enabled. Discovery stays on local Ethernet and Wi-Fi networks.
 
 The equivalent setting in the existing `[options]` section of `RustDesk2.toml` is
 `allow-vpn-connections = 'Y'`. Remove that key or set it to `'N'` to disable VPN
@@ -377,8 +441,12 @@ separately.
   numeric interface index, for example `[fe80::1%3]:21118`.
 - Discovery is IPv4 broadcast and finds hosts on the same broadcast domain. Use a
   literal address on the same subnet for IPv6 or a custom host port.
-- The desktop displays the first eligible IPv4 address. On a machine with several
-  interfaces, select the address reachable from the other computer.
+- The desktop prefers a physical IPv4 address. Open **LAN addresses** to choose
+  another interface or port. Equally specific routes on different LAN adapters
+  are refused. For IPv6 link-local addresses, add the controller's numeric
+  interface index when needed. The host's interface number need not match.
+- Both forwarding modes map the default `localhost` target to host loopback
+  (`127.0.0.1`). Other targets still require literal LAN addresses.
 - Previously saved server IDs cannot connect. Refresh discovery or enter the IP
   directly. Account address books and remote online-status queries are unavailable.
 - Some legacy dialogs and generated API names remain for compatibility; invoking
@@ -389,7 +457,23 @@ separately.
 
 ## Regression surface
 
-The interface restrictions, optional VPN access and window error handling change these paths.
+### Encrypted LAN and unattended access
+
+| Existing files | Changed behavior and reason |
+| --- | --- |
+| `src/client.rs`, `src/client/io_loop.rs`, `src/server.rs`, `src/rendezvous_mediator.rs` | Require the new `src/lan/secure.rs` handshake and verify the host before login. Gate listeners and outgoing connections by role. |
+| `src/port_forward.rs`, `src/server/connection.rs` | Keep single-channel forwarding encrypted, verify both forwarding login paths, accept the default loopback target and reject reverse-session authorization. |
+| `src/lan.rs`, `src/lan/network.rs`, `src/lan_only.rs`, `src/ui_interface.rs` | Apply roles to discovery, reject ambiguous routes and enumerate display addresses. |
+| `src/ipc.rs`, `src/flutter_ffi.rs`, `src/ui_session_interface.rs`, `flutter/lib/common.dart` | Expose the service fingerprint without a public ID server, pass the confirmed key back to its session and disable Switch Sides. |
+| `libs/base/src/config/keys.rs`, `flutter/lib/consts.dart`, `src/lang/*.rs` | Register the mode and UI text with English fallback. |
+| `flutter/lib/desktop/pages/{desktop_home_page,desktop_setting_page,connection_page}.dart`, `flutter/lib/models/shortcut_model.dart`, `src/keyboard/shortcuts.rs` | Show addresses, roles, password and capture controls, distinguish client-only status and exclude the unsupported shortcut from both input paths. |
+| `src/ui/{common.tis,index.tis,remote.rs}` | Keep legacy confirmation and hosting controls connected to the same policy. |
+| `src/common.rs`, `libs/scrap/src/common/drmtap_dl.rs` | Hide Switch Sides and enable DRM by default only for the two installed LAN bundles with fixed library paths. |
+| `build-lan.sh`, `install-lan.sh`, `.github/scripts/{package-lan-linux,test-lan-installer}.sh` | Build and check the capture library and display wake support. Use the installed executable for startup and privacy cleanup. |
+| `.github/workflows/lan-*.yml`, `build-lan-windows.ps1` | Test source changes on desktop platforms, include broader Rust and Flutter suites, stage the Linux service and document the new pairing requirements in the release notes. |
+| `README.md`, `docs/LAN_ONLY.md` | Document the incompatible upgrade and one-time host setup. |
+
+### Interface restrictions and VPN access
 
 | Files | Behavior and reason |
 | --- | --- |

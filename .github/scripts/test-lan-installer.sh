@@ -11,6 +11,7 @@ unit=$stage/etc/systemd/system/rustdesk.service
 
 ./install-lan.sh --destdir "$stage" "${bundle_args[@]}"
 grep -qx 'ExecStart=/usr/local/lib/rustdesk-lan/rustdesk --service' "$unit"
+grep -qx 'ExecStopPost=-/usr/local/lib/rustdesk-lan/rustdesk --repair-privacy-mode' "$unit"
 grep -qx 'WantedBy=multi-user.target' "$unit"
 test -x "$stage/usr/local/lib/rustdesk-lan/rustdesk"
 test ! -e "$stage/etc/systemd/system/multi-user.target.wants/rustdesk.service"

@@ -836,5 +836,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Remote terminal access requires an active desktop session", "ટર્મિનલને રિમોટ રીતે ઍક્સેસ કરવા માટે સક્રિય ડેસ્કટોપ સત્ર જરૂરી છે"),
         ("Allow direct connections over VPN", ""),
         ("allow-vpn-connections-tip", ""),
+        ("LAN mode", ""),
+        ("Client only", ""),
+        ("Host only", ""),
+        ("Client and host", ""),
+        ("LAN addresses", ""),
+        ("Continue only if this fingerprint matches the one on the host", ""),
+        ("Encrypted LAN connection required. Update RustDesk LAN on both devices.", ""),
     ].iter().cloned().collect();
 }

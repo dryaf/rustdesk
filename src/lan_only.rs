@@ -3,6 +3,33 @@ use std::{
     net::{IpAddr, SocketAddr},
 };
 
+pub(crate) fn hosts(mode: &str) -> bool {
+    matches!(mode, "host" | "both")
+}
+
+pub(crate) fn select_interface(
+    interfaces: &[LanInterface],
+    peer: SocketAddr,
+) -> Result<&LanInterface> {
+    let mut candidates = interfaces.iter().filter(|lan| lan.allows(peer));
+    let best = candidates
+        .clone()
+        .max_by_key(|lan| lan.prefix)
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::PermissionDenied,
+                "LAN-only: no directly connected Ethernet or Wi-Fi subnet matches this address",
+            )
+        })?;
+    if candidates.any(|lan| lan.prefix == best.prefix && lan.index != best.index) {
+        return Err(Error::new(
+            ErrorKind::AddrNotAvailable,
+            "Multiple LAN interfaces match this address. Use a unique subnet or an IPv6 scope ID.",
+        ));
+    }
+    Ok(best)
+}
+
 pub fn is_lan_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => ip.is_private() || ip.is_link_local() || ip.is_loopback(),
@@ -104,6 +131,31 @@ impl LanInterface {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lan_hosting_requires_an_explicit_role() {
+        assert!(!hosts("") && !hosts("client") && !hosts("unknown"));
+        assert!(hosts("host") && hosts("both"));
+    }
+
+    #[test]
+    fn lan_ambiguous_routes_require_a_scope() {
+        let links = [3, 4].map(|index| LanInterface {
+            ip: "fe80::2".parse().unwrap(),
+            name: format!("en{index}"),
+            prefix: 64,
+            vpn: false,
+            index,
+        });
+        let peer = |value| peer_addr(value, 21118).unwrap();
+        assert!(select_interface(&links, peer("fe80::1")).is_err());
+        assert_eq!(
+            select_interface(&links, peer("[fe80::1%3]:21118"))
+                .unwrap()
+                .index,
+            3
+        );
+    }
 
     #[test]
     fn lan_requires_a_matching_subnet_and_scope() {

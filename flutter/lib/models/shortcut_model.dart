@@ -205,9 +205,9 @@ class ShortcutModel {
   ///   * Fullscreen / Toolbar / Pin: rendered wherever the
   ///     desktop layout applies (native desktop + Web). Native mobile is
   ///     permanently full-screen and doesn't have a desktop-style toolbar.
-  ///   * Screenshot / Switch Sides: native desktop only. The Web bridge
+  ///   * Screenshot: native desktop only. The Web bridge
   ///     throws UnimplementedError for `sessionTakeScreenshot`; mobile
-  ///     toolbars don't surface either action.
+  ///     toolbars don't surface this action.
   ///   * Tab navigation / Close Tab: only native desktop ships
   ///     `DesktopTabController`; Web's `RemotePage` is invoked without one.
   ///   * Recording: native desktop has the `_RecordMenu` widget +
@@ -229,7 +229,7 @@ class ShortcutModel {
       includeTabShortcuts: isDesktop,
       includeToolbarShortcut: desktopLayout,
       includeCloseTabShortcut: isDesktop,
-      includeSwitchSidesShortcut: isDesktop,
+      includeSwitchSidesShortcut: false,
       includeRecordingShortcut: !isWeb && !isIOS,
       includeResetCanvasShortcut: isMobile,
       includePinToolbarShortcut: desktopLayout,

@@ -2,7 +2,7 @@ name: RustDesk LAN 1.5.5 prerelease
 
 on:
   push:
-    tags: [v1.5.5-lan.3]
+    tags: [v1.5.5-lan.4]
 
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
         run: |
           packages=()
           if [[ "$LINUX_RESULT" == success ]]; then
-            packages+=(rustdesk-lan_1.5.5-1_amd64.deb rustdesk-lan-1.5.5-linux-x86_64.tar.gz)
+            packages+=(rustdesk-lan_1.5.5-2_amd64.deb rustdesk-lan-1.5.5-linux-x86_64.tar.gz)
           fi
           if [[ "$MACOS_RESULT" == success ]]; then
             packages+=(rustdesk-lan-1.5.5-macos-{arm64,x86_64}.{pkg,zip})
@@ -54,13 +54,15 @@ jobs:
           done
           test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
           gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
-            --title "RustDesk LAN 1.5.5 — direct LAN and optional VPN access" \
+            --title "RustDesk LAN $GITHUB_REF_NAME — encrypted sessions and unattended Linux access" \
             --notes-file - "${files[@]}" <<'EOF'
-          Based on RustDesk 1.5.5. Direct connections default to local Ethernet and Wi-Fi subnets and loopback. RustDesk ID, relay and online services remain disabled.
+          **Upgrade both devices together.** This release encrypts sessions and port forwarding. It cannot connect to older plaintext builds. Discovery stays unencrypted and can be turned off.
+
+          Both devices default to **Client only**. On the PC, choose **Settings → Security → LAN mode → Host only** or **Client and host**. Run the service, set a permanent password and clear **Only allow connection if RustDesk window is open**. Restart the service after upgrading.
+
+          On the first connection, compare the entire fingerprint on the controller with **LAN addresses** on the PC. Select **Remember password** on the controller for repeat connections. Supported installed Linux hosts use DRM capture by default and can wake an idle display. A Wayland portal fallback can still prompt for approval.
 
           To connect over WireGuard or a supported VPN, enable **Settings → Security → Allow direct connections over VPN** on both computers and enter the host's private tunnel IP. Discovery, Wake-on-LAN and forwarding destinations remain LAN-only.
-
-          If the host requires an open window, the service alone cannot accept a connection. Open RustDesk on the host or review **Only allow connection if RustDesk window is open** before configuring unattended access.
 
           Only successful builds are attached. Download the installer or archive and its matching SHA-256 file.
 
@@ -68,7 +70,7 @@ jobs:
           - **macOS** — Choose arm64 for Apple Silicon or x86_64 for Intel. Open the unsigned PKG or extract the ZIP and copy RustDesk.app to Applications. The app is signed ad hoc and lacks Apple notarization.
           - **Windows x86_64** — The unsigned ZIP is added separately when the Windows build passes. Extract the entire folder and run `rustdesk.exe`.
 
-          A live Mac-to-Linux session has yet to be verified. See the [LAN guide and known limits](https://github.com/dryaf/rustdesk/blob/v1.5.5-lan.3/docs/LAN_ONLY.md).
+          A live Mac-to-Linux session has yet to be verified. See the [LAN guide and known limits](https://github.com/dryaf/rustdesk/blob/${{ github.sha }}/docs/LAN_ONLY.md).
           EOF
 
   upload-windows:

@@ -81,6 +81,9 @@ pub async fn listen(
     remote_host: String,
     remote_port: i32,
 ) -> ResultType<()> {
+    if !crate::lan::can_control() {
+        bail!("Incoming only mode");
+    }
     let listener = tcp::new_listener(format!("127.0.0.1:{}", port), true).await?;
     let addr = listener.local_addr()?;
     log::info!("listening on port {:?}", addr);
@@ -180,11 +183,9 @@ async fn connect_and_login(
     let mut trust = crate::trusted_devices::client::Session::new(
         &interface.get_lch().read().unwrap(), stream.is_secured(), pk.as_deref())?;
     interface.update_direct(Some(direct));
-    if !stream.is_secured() && !crate::common::is_direct_ip_access(id) {
-        if !confirm_insecure_connection(&interface, ui_receiver).await {
-            *close_port_forward = true;
-            return Ok(None);
-        }
+    if !confirm_lan_host(&interface, ui_receiver, pk.as_deref()).await? {
+        *close_port_forward = true;
+        return Ok(None);
     }
     let mut buffer = Vec::new();
     let mut received = false;
@@ -265,9 +266,8 @@ async fn connect_and_login(
             },
         }
     }
-    stream.set_raw();
     if !buffer.is_empty() {
-        allow_err!(stream.send_bytes(buffer.into()).await);
+        crate::lan::secure::send_forward(&mut stream, &buffer).await?;
     }
     Ok(Some((stream, kcp)))
 }
@@ -353,7 +353,7 @@ async fn login_from_ui(
 /// The first accept of a multiplexed mapping. It logs in asking for the
 /// tunnel, and the peer's answer fixes this listener's mode until it closes:
 /// a peer with the feature gets a tunnel every later accept joins, one
-/// without gets today's raw pipe for this connection and `Legacy` for the
+/// without gets an encrypted single-channel pipe and `Legacy` for the
 /// rest. Re-adding the mapping is how a user picks up an upgraded peer;
 /// nothing switches modes underneath live connections. Returns `true` when
 /// the listener should stop.
@@ -433,11 +433,9 @@ async fn connect_and_login_mux(
     let mut trust = crate::trusted_devices::client::Session::new(
         &interface.get_lch().read().unwrap(), stream.is_secured(), pk.as_deref())?;
     interface.update_direct(Some(direct));
-    if !stream.is_secured() && !crate::common::is_direct_ip_access(id) {
-        if !confirm_insecure_connection(&interface, ui_receiver).await {
-            *close_port_forward = true;
-            return Ok(None);
-        }
+    if !confirm_lan_host(&interface, ui_receiver, pk.as_deref()).await? {
+        *close_port_forward = true;
+        return Ok(None);
     }
     let mut buffer = Vec::new();
     let mut local_eof = false;
@@ -533,7 +531,7 @@ async fn connect_and_login_mux(
     }))
 }
 
-/// Today's raw pipe, for peers without multiplexing.
+/// Encrypted single-channel pipe for sessions without multiplexing.
 fn run_legacy(
     outcome: LoginOutcome,
     forward: Framed<TcpStream, BytesCodec>,
@@ -545,9 +543,11 @@ fn run_legacy(
     let kcp = outcome.kcp;
     tokio::spawn(async move {
         let _kcp = kcp;
-        stream.set_raw();
         if !prebuf.is_empty() {
-            allow_err!(stream.send_bytes(prebuf.into()).await);
+            if let Err(err) = crate::lan::secure::send_forward(&mut stream, &prebuf).await {
+                interface.on_error(&err.to_string());
+                return;
+            }
         }
         if let Err(err) = run_forward(forward, stream).await {
             interface.msgbox("error", "Error", &err.to_string(), "");
@@ -613,14 +613,14 @@ async fn run_forward(forward: Framed<TcpStream, BytesCodec>, stream: Stream) -> 
         tokio::select! {
             res = forward.next() => {
                 if let Some(Ok(bytes)) = res {
-                    allow_err!(stream.send_bytes(bytes.into()).await);
+                    crate::lan::secure::send_forward(&mut stream, &bytes).await?;
                 } else {
                     break;
                 }
             },
             res = stream.next() => {
-                if let Some(Ok(bytes)) = res {
-                    allow_err!(forward.send(bytes).await);
+                if let Some(frame) = res {
+                    forward.send(crate::lan::secure::forward_data(frame?)?).await?;
                 } else {
                     break;
                 }
