@@ -2,7 +2,7 @@ name: RustDesk LAN 1.5.5 prerelease
 
 on:
   push:
-    tags: [v1.5.5-lan.4]
+    tags: [v1.5.5-lan.5]
 
 permissions:
   contents: read

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
@@ -11,8 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _Binding extends Fake implements RustdeskImpl {
   String hidePasswordLogin = '';
-  String? authenticatedProvider;
-  Future<String?>? loginOptionsResponse;
+  Future<String>? apiServer;
 
   @override
   String translate(
@@ -24,8 +22,7 @@ class _Binding extends Fake implements RustdeskImpl {
       key == kOptionHideAccountPasswordLogin ? hidePasswordLogin : '';
 
   @override
-  String mainGetLocalOption({required String key, dynamic hint}) =>
-      key == kOptionEnableFlutterHttpOnRust ? 'Y' : '';
+  String mainGetLocalOption({required String key, dynamic hint}) => '';
 
   @override
   String getLocalFlutterOption({required String k, dynamic hint}) => '';
@@ -40,36 +37,11 @@ class _Binding extends Fake implements RustdeskImpl {
   bool isDisableGroupPanel({dynamic hint}) => false;
 
   @override
-  Future<String> mainGetApiServer({dynamic hint}) async =>
-      'https://example.com';
-
-  @override
-  Future<void> mainHttpRequest(
-      {required String url,
-      required String method,
-      String? body,
-      required String header,
-      dynamic hint}) async {
-    expectSync(Uri.parse(url).path, '/api/login-options');
-  }
-
-  @override
-  Future<String?> mainGetHttpStatus(
-          {required String url, dynamic hint}) async =>
-      await loginOptionsResponse ??
-      jsonEncode({'body': '["oidc/azure"]', 'headers': {}, 'status_code': 200});
-
-  @override
-  Future<void> mainAccountAuth(
-      {required String op, required bool rememberMe, dynamic hint}) async {
-    authenticatedProvider = op;
-  }
+  Future<String> mainGetApiServer({dynamic hint}) =>
+      apiServer ?? Future.value('');
 
   @override
   Future<void> mainAccountAuthCancel({dynamic hint}) async {}
-
-  @override
-  Future<String> mainAccountAuthResult({dynamic hint}) async => '';
 }
 
 void main() {
@@ -95,32 +67,29 @@ void main() {
     testWidgets('account password visibility with option "$option"',
         (tester) async {
       binding.hidePasswordLogin = option;
-      binding.authenticatedProvider = null;
       await openLogin(tester);
       final hidden = option == 'Y';
       expect(find.byType(TextField), hidden ? findsNothing : findsNWidgets(2));
       expect(find.widgetWithText(ElevatedButton, 'Login'),
           hidden ? findsNothing : findsOneWidget);
-      expect(find.text('or'), hidden ? findsNothing : findsOneWidget);
-      expect(find.text('Continue with Microsoft'), findsOneWidget);
+      expect(find.text('or'), findsNothing);
+      expect(find.text('Continue with Microsoft'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
       final dialog =
           tester.widget<CustomAlertDialog>(find.byType(CustomAlertDialog));
       expect(dialog.onSubmit, hidden ? isNull : isNotNull);
-      await tester.tap(find.text('Continue with Microsoft'));
-      await tester.pump();
-      expect(binding.authenticatedProvider, 'azure');
       gFFI.dialogManager.dismissAll();
       await tester.pumpAndSettle();
     });
   }
 
-  testWidgets('OIDC-only login shows loading before an empty provider response',
+  testWidgets('OIDC-only login shows loading until the LAN API lookup finishes',
       (tester) async {
     binding.hidePasswordLogin = 'Y';
-    final response = Completer<String?>();
-    binding.loginOptionsResponse = response.future;
+    final server = Completer<String>();
+    binding.apiServer = server.future;
     addTearDown(() async {
-      binding.loginOptionsResponse = null;
+      binding.apiServer = null;
       gFFI.dialogManager.dismissAll();
       await tester.pumpAndSettle();
     });
@@ -140,8 +109,7 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(unavailable, findsNothing);
 
-    response.complete(
-        jsonEncode({'body': '[]', 'headers': {}, 'status_code': 200}));
+    server.complete('');
     await tester.pumpAndSettle();
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(unavailable, findsOneWidget);

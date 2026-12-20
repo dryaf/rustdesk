@@ -4,10 +4,10 @@
 Connect directly to another computer on your local network using its private IP
 address. This fork does not use RustDesk ID servers, relay servers, or cloud accounts.
 
-**Upgrade both computers together.** Use matching builds of `v1.5.5-lan.4`
+**Upgrade both computers together.** Use matching builds of `v1.5.5-lan.5`
 from [LAN releases](https://github.com/dryaf/rustdesk/releases) when available,
-or build this source on both devices. Earlier LAN builds and upstream RustDesk
-cannot connect using this fork's encrypted LAN protocol.
+or build this source on both devices. LAN builds through `v1.5.5-lan.3` and
+upstream RustDesk cannot connect using this fork's encrypted LAN protocol.
 
 1. Leave the Mac on **Client only**. On the PC, open **Settings → Security**,
    unlock the settings and set **LAN mode** to **Host only** or **Client and host**.

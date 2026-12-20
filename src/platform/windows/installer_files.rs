@@ -205,11 +205,12 @@ pub(super) mod tests {
             Security::{
                 AccessCheck,
                 Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT},
-                CreateRestrictedToken, CreateWellKnownSid, DuplicateToken, SecurityImpersonation,
-                WinBuiltinAdministratorsSid, DACL_SECURITY_INFORMATION, DISABLE_MAX_PRIVILEGE,
-                GENERIC_MAPPING, GROUP_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
-                PRIVILEGE_SET, PSID, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, TOKEN_DUPLICATE,
-                TOKEN_QUERY,
+                CreateRestrictedToken, CreateWellKnownSid, DuplicateToken, IsWellKnownSid,
+                SecurityImpersonation, WinBuiltinAdministratorsSid, DACL_SECURITY_INFORMATION,
+                DISABLE_MAX_PRIVILEGE, GENERIC_MAPPING, GROUP_SECURITY_INFORMATION,
+                OWNER_SECURITY_INFORMATION, PRIVILEGE_SET, PSID, SECURITY_DESCRIPTOR,
+                SECURITY_MAX_SID_SIZE, SE_DACL_PRESENT, SID_AND_ATTRIBUTES, TOKEN_DUPLICATE,
+                TOKEN_QUERY, TOKEN_USER,
             },
             Storage::FileSystem::{
                 FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE,
@@ -306,14 +307,19 @@ pub(super) mod tests {
     fn ordinary_owner_access(path: &Path) -> u32 {
         let path = wide_string(path.to_str().unwrap());
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        let mut access = SECURITY_DESCRIPTOR {
+            Revision: winapi::um::winnt::SECURITY_DESCRIPTOR_REVISION as u8,
+            Control: SE_DACL_PRESENT,
+            ..Default::default()
+        };
         unsafe {
             GetNamedSecurityInfoW(
                 PCWSTR(path.as_ptr()),
                 SE_FILE_OBJECT,
                 OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                None,
-                None,
-                None,
+                Some(&mut access.Owner),
+                Some(&mut access.Group),
+                Some(&mut access.Dacl),
                 None,
                 &mut descriptor,
             )
@@ -333,8 +339,17 @@ pub(super) mod tests {
         let mut granted = 0;
         let mut allowed = BOOL::default();
         unsafe {
+            // Elevated runners can create files owned by Administrators, which the
+            // restricted token disables. Model an ordinary owner with the real DACL.
+            let user;
+            if IsWellKnownSid(access.Owner, WinBuiltinAdministratorsSid).as_bool() {
+                user = super::super::read_token_user_buffer(*token, "installer test").unwrap();
+                access.Owner = std::ptr::read_unaligned(user.as_ptr().cast::<TOKEN_USER>())
+                    .User
+                    .Sid;
+            }
             AccessCheck(
-                descriptor,
+                PSECURITY_DESCRIPTOR(std::ptr::addr_of_mut!(access).cast()),
                 *token,
                 winapi::um::winnt::MAXIMUM_ALLOWED,
                 &mapping,

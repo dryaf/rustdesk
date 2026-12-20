@@ -43,10 +43,11 @@ jobs:
       - name: Build and test the Linux app
         run: |
           sudo apt-get update
-          sudo apt-get install -y debhelper libayatana-appindicator3-dev libasound2-dev libunwind-dev libva-dev
+          sudo apt-get install -y debhelper libayatana-appindicator3-dev libasound2-dev libunwind-dev libva-dev xvfb xauth
           ./build-lan.sh --setup <<< y
           ./build-lan.sh --release
-          cargo test --locked --release --lib -p rustdesk -p scrap --features flutter,linux-pkg-config,drm,drm-wake -- --test-threads=1 --skip platform::tests::
+          # Right Alt shortcuts query the active XKB layout, even on a headless runner.
+          xvfb-run -a cargo test --locked --release --lib -p rustdesk -p scrap --features flutter,linux-pkg-config,drm,drm-wake -- --test-threads=1 --skip platform::tests::
           bash .github/scripts/test-lan-installer.sh
           (cd flutter && ../build/lan-tools/flutter/bin/flutter test --no-pub)
       - name: Build and verify the Debian package and upgrade archive
